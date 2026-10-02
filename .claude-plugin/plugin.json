@@ -1,0 +1,23 @@
+{
+  "name": "wayfence",
+  "version": "0.1.0",
+  "description": "Claude draws its plan as a map in the terminal. You approve it, and edits outside the plan are stopped.",
+  "author": { "name": "Mohammed Fataka" },
+  "license": "MIT",
+  "keywords": ["map", "plan", "diagram", "guard", "scope"],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "strict": {
+      "type": "boolean",
+      "title": "Strict mode",
+      "description": "While the fence is on, ask before every command that is not read-only.",
+      "default": false
+    },
+    "editor": {
+      "type": "string",
+      "title": "Editor",
+      "description": "The command that o opens files with, such as code or nvim. Empty means VISUAL, then EDITOR, then VS Code.",
+      "default": ""
+    }
+  }
+}

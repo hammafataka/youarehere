@@ -1,0 +1,12 @@
+{
+  "name": "wayfence",
+  "owner": { "name": "Mohammed Fataka" },
+  "description": "Wayfence, a map of the plan that Claude has to stay inside",
+  "plugins": [
+    {
+      "name": "wayfence",
+      "source": "./",
+      "description": "Claude draws its plan as a map in the terminal. You approve it, and edits outside the plan are stopped."
+    }
+  ]
+}
