@@ -1,0 +1,100 @@
+/** What Claude reads about the two tools. Both wait behind ToolSearch. */
+
+const ref = {
+  type: 'object',
+  description: 'A real place in the code. Give a symbol whenever you give a line: a line alone is not trusted.',
+  properties: {
+    path: { type: 'string', description: 'Repo path of the file' },
+    line: { type: 'integer' },
+    symbol: { type: 'string', description: 'A name that stands on or near that line' },
+  },
+  required: ['path'],
+}
+
+const boxes = {
+  type: 'array',
+  description: 'The parts, 3 to 12 is best. Keep the id of a box that stays when you redraw.',
+  items: {
+    type: 'object',
+    properties: {
+      id: { type: 'string' },
+      label: { type: 'string', description: 'Two or three words' },
+      files: { type: 'array', items: { type: 'string' }, description: 'Every repo file this box stands for' },
+      ref,
+    },
+    required: ['id', 'label'],
+  },
+}
+
+const arrows = {
+  type: 'array',
+  description: 'What calls or feeds what. The ref is the place in the code where it happens; without one the arrow is a guess.',
+  items: {
+    type: 'object',
+    properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' }, ref },
+    required: ['from', 'to'],
+  },
+}
+
+export const DRAW_MAP = {
+  name: 'draw_map',
+  title: 'Draw a map',
+  description:
+    'Draws a map of how code fits together in a pane the person sees and can point at. Read the code first. ' +
+    'Wayfence checks every ref: a box whose symbol is not found is shown as a guess, so never invent one. ' +
+    'Use arrows. Only when the person asks for the order of events, or for a sequence diagram, send steps instead. ' +
+    'The answer is one short line. Do not draw the map again in your reply.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'Two to four words' },
+      boxes,
+      arrows,
+      steps: {
+        type: 'array',
+        description: 'Only for a sequence diagram: the messages in time order, between at most 5 boxes, in short words',
+        items: {
+          type: 'object',
+          properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' }, ref },
+          required: ['from', 'to', 'label'],
+        },
+      },
+    },
+    required: ['title', 'boxes'],
+  },
+  searchHint: 'map diagram of code, how does it work, sequence',
+}
+
+export const PROPOSE_PLAN = {
+  name: 'propose_plan',
+  title: 'Propose a plan',
+  description:
+    'Shows a plan as a map for the person to approve. Once they approve it, only the files in changes can be edited. ' +
+    'Read the code first. List every file you will touch, tests, config and docs included. Do not edit anything until they approve. ' +
+    'To change a plan, send the whole plan again with the same name, and keep the ids of the boxes that stay.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'One or two words, such as login' },
+      task: { type: 'string', description: 'What the person asked for' },
+      boxes,
+      arrows,
+      changes: {
+        type: 'array',
+        description: 'One entry for each box that changes',
+        items: {
+          type: 'object',
+          properties: {
+            box: { type: 'string', description: 'The id of the box' },
+            kind: { type: 'string', enum: ['change', 'new'], description: 'new: every file in it does not exist yet' },
+            files: { type: 'array', items: { type: 'string' }, description: 'Exact repo files, no patterns or folders' },
+            why: { type: 'string', description: 'One short sentence' },
+          },
+          required: ['box', 'kind', 'files', 'why'],
+        },
+      },
+    },
+    required: ['name', 'task', 'boxes', 'arrows', 'changes'],
+  },
+  searchHint: 'plan to approve, fence, limit which files change',
+}
