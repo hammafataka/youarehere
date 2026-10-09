@@ -1,0 +1,570 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
+
+import type { Plan, Touch, View, WayMap } from '../types'
+import {
+  ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, LOOKING, placeOf, resetGuard, targetOf, type Notes,
+} from './fence/guard'
+import { isInPlan, planFiles } from './fence/paths'
+import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from './map/check'
+import { openingFor } from './map/editor'
+import { atRest, namedIn, withTouch } from './map/touch'
+import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, type Acts } from './map/render'
+import { layoutSteps } from './map/sequence'
+import { approved, inRepo, parsePlan, recordOf, type RawPlan } from './plan/approve'
+import { cut } from './map/width'
+import { git, readRecord, updateRecord } from './plan/store'
+import { DRAW_MAP, PROPOSE_PLAN } from './schema'
+
+const PANE = 'wayfence'
+/** The widest pane worth asking for. The terminal gives at most 45% anyway. */
+const WIDE = 100
+/** While Claude still reads, the width is a guess that suits most maps. */
+const EMPTY = 80
+const OWN: readonly string[] = ['mcp__wayfence__draw_map', 'mcp__wayfence__propose_plan']
+
+const viewAtom = atom({ plugin: 'wayfence', key: 'view' } as const, {}, { shape: 'view-1' })
+const touchesAtom = atom({ plugin: 'wayfence', key: 'touches' } as const, [], { shape: 'touches-1' })
+const openAtom = atom({ plugin: 'wayfence', key: 'open' } as const, [], { shape: 'open-1' })
+const rootAtom = atom({ plugin: 'wayfence', key: 'root' } as const, '', { shape: 'root-1' })
+
+/** The session's project folder, kept while Claude moves to a worktree. */
+let startRoot = ''
+/** What the last drawing showed: the arrow keys answer from it at once. */
+let shown: { order: string[]; selected?: string; isSaying: boolean } = { order: [], isSaying: false }
+
+async function toRoot($: EngineInterface, cwd: string): Promise<string> {
+  const top = await git($, cwd, ['rev-parse', '--show-toplevel']).catch(() => undefined)
+  const path = top?.exitCode === 0 ? top.stdout.trim() : cwd
+
+  return (await $.fs.stat(path, { resolve: true })).realPath?.replace(/\\/g, '/') ?? path
+}
+
+async function rootOf($: EngineInterface): Promise<string> {
+  if (startRoot !== '') return startRoot
+  const kept = await read($, rootAtom)
+  startRoot = kept !== '' ? kept : await toRoot($, await $.session.root())
+  if (kept === '') await update($, rootAtom, () => startRoot)
+
+  return startRoot
+}
+
+/** The status line: which plan the fence follows, or nothing while it is off. */
+async function showFence($: EngineInterface): Promise<void> {
+  try {
+    const record = await readRecord($, await rootOf($))
+    if (!record?.isOn) return $.ui.status(undefined)
+    const count = planFiles(record.plan).length
+    $.ui.status(`fence on: ${record.plan.name}, ${count} ${count === 1 ? 'file' : 'files'}`)
+  } catch (error) {
+    // Only the picture: the guard reads for itself, and refuses when it cannot.
+    $.ui.log(`the fence could not be shown: ${String(error)}`, { to: 'debug' })
+  }
+}
+
+function notesFor($: EngineInterface): Notes {
+  return {
+  changed: async record => {
+    await showFence($)
+    await update($, viewAtom, view => (view.plan?.state === 'draft' ? view : { ...view, plan: record.plan, map: record.plan.map }))
+    await update($, openAtom, open => open.filter(path => !isInPlan(record.plan, path, true)))
+  },
+  unsettled: async paths => void (await update($, openAtom, open => [...new Set([...open, ...paths])])),
+  settled: async paths => void (await update($, openAtom, open => open.filter(path => !paths.includes(path)))),
+  wrote: async paths => drawTouches($, list => withTouch(list, paths, 'done')),
+  }
+}
+
+/** The live map is a picture: it must never stand in an edit's way. */
+async function drawTouches($: EngineInterface, change: (list: Touch[]) => Touch[]): Promise<void> {
+  try {
+    if ((await read($, viewAtom)).map !== undefined) await update($, touchesAtom, list => change(list).slice(-200))
+  } catch (error) {
+    $.ui.log(`the live map missed a file: ${String(error)}`, { to: 'debug' })
+  }
+}
+
+async function touch($: EngineInterface, given: string, kind: Touch['kind']): Promise<void> {
+  const rel = await placeOf($, await rootOf($), given).then(place => place?.rel, () => undefined)
+  if (rel !== undefined) await drawTouches($, list => withTouch(list, [rel], kind))
+}
+
+/** A command says what it touches only in its own words. */
+async function touchNamed($: EngineInterface, command: unknown, isReadOnly: boolean): Promise<void> {
+  if (typeof command !== 'string') return
+  const { map, plan } = await read($, viewAtom)
+  const named = namedIn(command, [...new Set((map?.boxes ?? []).flatMap(box => filesOf(box, plan)))])
+  if (named.length > 0) await drawTouches($, list => withTouch(list, named, isReadOnly ? 'reading' : 'in use'))
+}
+
+async function openPane($: EngineInterface, view: View, isAsked: boolean): Promise<boolean> {
+  const drawn = layoutFor(view, WIDE) ?? (view.map ? layoutSteps(view.map, WIDE) : undefined)
+  const columns = Math.max(48, drawn ? drawn.width + 2 : EMPTY)
+  const { isPlaced } = await $.ui.open({
+    id: PANE,
+    title: 'Wayfence',
+    rows: Math.min(60, (drawn?.height ?? view.map?.boxes.length ?? 1) + 5 + footerRows(view, columns - 2)),
+    columns,
+    ...(isAsked ? { focus: true as const } : {}),
+  })
+
+  return isPlaced
+}
+
+/** Reads the files the refs name and marks each box checked or a guess. */
+async function checked($: EngineInterface, root: string, map: WayMap): Promise<WayMap> {
+  const sources = new Map<string, string>()
+  await Promise.all(
+    refPaths(map).map(async path => {
+      try {
+        const place = await placeOf($, root, `${root}/${path}`)
+        if (place?.rel === undefined) return
+        const { size, kind } = await $.fs.stat(place.path)
+        if (kind === 'file') sources.set(path, await $.fs.read(place.path, size > 4_000_000 ? { length: 4_000_000 } : {}))
+      } catch {
+        // No such file: its boxes stay guesses.
+      }
+    }),
+  )
+
+  return checkMap(map, sources)
+}
+
+const failed = (errors: string[]): ToolCallResult => ({
+  deny: `Not drawn. Fix these and call again: ${errors.join('; ')}`,
+})
+
+async function drawMap($: EngineInterface, raw: RawMap): Promise<ToolCallResult> {
+  const root = await rootOf($)
+  const old = (await read($, viewAtom)).map
+  const parsed = parseMap(raw, `map-${await $.clock.now()}`)
+  if ('errors' in parsed) return failed(parsed.errors)
+  const map = await checked($, root, inOldOrder(inRepo(parsed.map, root), old))
+  const view = await update($, viewAtom, () => ({ map }))
+  await update($, touchesAtom, () => [])
+  const isPlaced = await openPane($, view, false)
+  if (!isPlaced) $.ui.toast('The map is ready. Type /map to see it.')
+
+  return { result: `${summary(map)}. The person sees it${isPlaced ? '' : ' with /map'}.` }
+}
+
+/** What stands on disk against what the plan says of it. */
+async function fileErrors($: EngineInterface, root: string, plan: Plan): Promise<{ plan: Plan; errors: string[] }> {
+  const errors: string[] = []
+  const changes = []
+  for (const change of plan.changes) {
+    const files: string[] = []
+    for (const file of change.files) {
+      const place = await placeOf($, root, `${root}/${file}`)
+      if (place?.rel === undefined) {
+        errors.push(`"${file}" leads outside the repo`)
+        continue
+      }
+      const kind = (await $.fs.exists(place.path)) ? (await $.fs.stat(place.path)).kind : undefined
+      if (kind !== undefined && kind !== 'file') errors.push(`"${file}" is a folder, list its files`)
+      if (change.kind === 'change' && kind === undefined && change.files.length === 1)
+        errors.push(`"${file}" does not exist, so its kind is "new"`)
+      if (change.kind === 'new' && kind === 'file') errors.push(`"${file}" exists already, so its kind is "change"`)
+      files.push(place.rel)
+    }
+    changes.push({ ...change, files })
+  }
+
+  return { plan: { ...plan, changes }, errors }
+}
+
+async function proposePlan($: EngineInterface, raw: RawPlan): Promise<ToolCallResult> {
+  const root = await rootOf($)
+  const old = await read($, viewAtom)
+  const parsed = parsePlan(raw, `plan-${await $.clock.now()}`, root)
+  if ('errors' in parsed) return failed(parsed.errors)
+  const { plan, errors } = await fileErrors($, root, parsed.plan)
+  if (errors.length > 0) return failed(errors)
+  // A box that will be new has nothing to look up yet, and is no guess.
+  const map = await checked($, root, inOldOrder(plan.map, old.map))
+  const draft: Plan = { ...plan, map }
+  const view = await update($, viewAtom, () => ({ map, plan: draft }))
+  await update($, touchesAtom, () => [])
+  const isPlaced = await openPane($, view, false)
+  if (!isPlaced) $.ui.toast('The plan is ready. Type /fence to see it.')
+  const count = planFiles(draft).length
+
+  return {
+    result:
+      `${summary(map, box => isNewBox(draft, box))}. ${count} ${count === 1 ? 'file' : 'files'} would change. ` +
+      'Not approved yet: stop here and wait. The person approves it in the pane, or tells you what to change.',
+  }
+}
+
+async function say($: EngineInterface, words: string, consent: string): Promise<void> {
+  await $.prompt.submit({ text: words, asUser: true, consent })
+}
+
+/** A question takes the keyboard to the prompt. This gives it back to the map, so its keys work. */
+async function backToMap($: EngineInterface): Promise<void> {
+  await openPane($, await read($, viewAtom), true)
+}
+
+async function approve($: EngineInterface): Promise<void> {
+  const { plan: draft, asked } = await read($, viewAtom)
+  if (draft?.state !== 'draft') return
+  if (asked !== undefined) {
+    const answer = await ask(
+      $,
+      `You asked for a change to this plan: "${cut(asked, 120)}". Claude has not offered the plan again since, so the map still shows the version from before. What should happen?`,
+      ['Wait for the new version', 'Approve the version shown'],
+    )
+    if (answer !== 'Approve the version shown') return backToMap($)
+  }
+  // Claude can offer a new version while a question is open. Only what was on screen is approved.
+  if (JSON.stringify((await read($, viewAtom)).plan) !== JSON.stringify(draft)) {
+    $.ui.toast('The plan changed while you were answering. Look at it, then press a again.')
+
+    return backToMap($)
+  }
+  const at = new Date(await $.clock.now()).toISOString()
+  const plan = approved(draft, at)
+  await updateRecord($, await rootOf($), () => recordOf(plan))
+  resetGuard()
+  await update($, viewAtom, () => ({ map: plan.map, plan }))
+  await update($, openAtom, () => [])
+  await showFence($)
+  await say(
+    $,
+    `I approve the plan "${plan.name}". Go ahead. Only these files can change: ${planFiles(plan).join(', ')}.`,
+    `Pressed approve on the plan "${plan.name}"`,
+  )
+}
+
+async function lift($: EngineInterface, isDone: boolean): Promise<string> {
+  const root = await rootOf($)
+  const old = await readRecord($, root)
+  if (!old?.isOn) return 'The fence is already off.'
+  const plan: Plan = isDone ? { ...old.plan, state: 'done' } : old.plan
+  await updateRecord($, root, one => ({ ...(one ?? old), ...(isDone ? recordOf(plan) : {}), isOn: false }))
+  resetGuard()
+  await showFence($)
+  await update($, openAtom, () => [])
+  await update($, viewAtom, view => (view.plan?.state === 'approved' ? { ...view, plan } : view))
+
+  return isDone
+    ? `"${plan.name}" is done and the fence is off.`
+    : 'The fence is off. Claude can edit any file. /fence on puts it back.'
+}
+
+async function raise($: EngineInterface): Promise<string> {
+  const root = await rootOf($)
+  const old = await readRecord($, root)
+  if (!old || old.plan.state !== 'approved') return 'There is no approved plan here. /fence <task> asks Claude for one.'
+  const record = await updateRecord($, root, one => ({ ...(one ?? old), isOn: true }))
+  resetGuard()
+  await showFence($)
+
+  return `The fence is on for "${record.plan.name}".`
+}
+
+async function status($: EngineInterface, isStrict: boolean): Promise<string> {
+  const root = await rootOf($)
+  const record = await readRecord($, root)
+  const { plan } = await read($, viewAtom)
+  const draft = plan?.state === 'draft' ? `\nWaiting for you: the plan "${plan.name}" is not approved.` : ''
+  if (!record?.isOn) return `The fence is off.${draft}`
+  const open = await read($, openAtom)
+  await showFence($)
+
+  return [
+    `The fence is on for "${record.plan.name}", approved ${record.plan.approvedAt ?? 'at an unknown time'}.`,
+    ...planFiles(record.plan).map(path => `  ${path}`),
+    ...record.extras.map(path => `  ${path} (outside the repo, allowed by you)`),
+    ...(open.length > 0 ? [`Changed outside the plan and not accepted: ${open.join(', ')}`] : []),
+    ...((await hasGit($, root)) ? [] : ['This folder is not in git, so every command that is not read-only asks you first.']),
+    ...(isStrict ? ['Strict mode is on.'] : []),
+  ].join('\n') + draft
+}
+
+const MAP_WORDS = (question: string) =>
+  `${question}\n\nAnswer with a map: read the code, then call the Wayfence tool mcp__wayfence__draw_map (find it with ToolSearch). After it, one or two sentences are enough.`
+
+const PLAN_WORDS = (task: string) =>
+  `${task}\n\nDo not edit anything yet. Read the code, then propose a plan with the Wayfence tool mcp__wayfence__propose_plan (find it with ToolSearch), and wait until I approve it.`
+
+const about = (view: View, root: string): string => {
+  const box = view.map?.boxes.find(one => one.id === view.selected) ?? view.map?.boxes[0]
+  if (!box) return ''
+  const files = box.files.length > 0 ? ` (${box.files.join(', ')})` : ''
+
+  return `About the box "${box.label}"${files} on the Wayfence ${view.plan ? `plan "${view.plan.name}"` : `map "${view.map?.title}"`}`
+}
+
+function actsFor($: EngineInterface): Acts {
+  return {
+  select: async id => {
+    await update($, viewAtom, view => ({ ...view, selected: id }))
+    // A click presses a box without moving the keyboard to it, so the bar would stay behind.
+    await $.ui.focus({ requestId: PANE, key: boxKey(id) })
+  },
+  startSaying: async () => {
+    await update($, viewAtom, view => ({ ...view, mode: 'say' as const }))
+    await $.ui.focus({ requestId: PANE, key: 'say' })
+  },
+  stopSaying: async () => {
+    await update($, viewAtom, ({ mode: _, ...view }) => view)
+  },
+  say: async words => {
+    const view = await update($, viewAtom, ({ mode: _, ...rest }) => (rest.plan?.state === 'draft' ? { ...rest, asked: words } : rest))
+    const again = view.plan
+      ? ` Then call mcp__wayfence__propose_plan again with the whole plan, name "${view.plan.name}".`
+      : ' Then draw the map again if it changes.'
+    await say($, `${about(view, '')}: ${words}${words.endsWith('.') ? '' : '.'}${again}`, 'Typed about a box on the map')
+  },
+  why: async () => {
+    const view = await read($, viewAtom)
+    await say($, `${about(view, '')}: why is this here? Answer in a few sentences.`, 'Pressed why on a box of the map')
+  },
+  open: () => openFile($),
+  approve: () => approve($),
+  }
+}
+
+/** The `editor` setting, as `register` read it. */
+let setting = ''
+
+async function editorOf($: EngineInterface): Promise<string> {
+  return setting || (await $.env.get('VISUAL')) || (await $.env.get('EDITOR')) || 'code'
+}
+
+async function openFile($: EngineInterface): Promise<void> {
+  const view = await read($, viewAtom)
+  const box = view.map?.boxes.find(one => one.id === view.selected) ?? view.map?.boxes[0]
+  const isSure = box?.status === 'checked' && box.ref !== undefined
+  const file = isSure ? box.ref?.path : box?.files[0]
+  const root = await rootOf($)
+  if (box === undefined || file === undefined || !(await $.fs.exists(`${root}/${file}`))) {
+    $.ui.toast(box ? `${box.label} has no file to open yet.` : 'There is no box to open.')
+
+    return
+  }
+  const editor = await editorOf($)
+  const { argv, needsTerminal } = openingFor(editor, `${root}/${file}`, isSure ? box.ref?.line : undefined)
+  try {
+    const { exitCode } = await $.process.run(argv, needsTerminal ? { cwd: root, terminal: true } : { cwd: root })
+    if (exitCode !== 0) $.ui.toast(`${argv[0]} stopped with code ${exitCode}.`)
+  } catch (error) {
+    $.ui.log(`could not open ${file}: ${String(error)}`, { to: 'debug' })
+    $.ui.toast(`Could not start "${editor}". Set an editor for Wayfence in /config.`)
+  }
+}
+
+async function registerCommand($: EngineInterface, name: 'map' | 'fence', description: string, argumentHint: string) {
+  try {
+    await $.command.register({ name, description, argumentHint })
+  } catch {
+    // The short name is taken.
+    await $.command.register({ name: `wayfence-${name}`, description, argumentHint })
+  }
+}
+
+export const register: Register = (on, options) => {
+  const isStrict = options.strict === true
+  setting = typeof options.editor === 'string' ? options.editor : ''
+
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    await $.tool.register(DRAW_MAP)
+    await $.tool.register(PROPOSE_PLAN)
+    await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question]')
+    await registerCommand($, 'fence', 'Ask for a plan as a map, or manage the fence', '<task> | status | off | on | done')
+    const record = await readRecord($, await rootOf($))
+    await showFence($)
+    if (record?.isOn) await update($, viewAtom, view => (view.map ? view : { map: record.plan.map, plan: record.plan }))
+
+    return started
+  })
+
+  on('command.run', { command: ['map', 'wayfence-map'] }, async ($, e) => {
+    const question = e.args.trim()
+    if (question === '') {
+      const view = await read($, viewAtom)
+      if (!view.map) return { text: 'No map yet. Try /map how does login work' }
+      await openPane($, view, true)
+
+      return { text: `Map: ${view.map.title}` }
+    }
+    const view = await update($, viewAtom, () => ({ waiting: question }))
+    await openPane($, view, false)
+    await say($, MAP_WORDS(question), 'Typed /map')
+
+    return { text: 'Claude is drawing the map.' }
+  })
+
+  on('command.run', { command: ['fence', 'wayfence-fence'] }, async ($, e) => {
+    const task = e.args.trim()
+    if (task === 'status') return { text: await status($, isStrict), isTextDisplayOnly: true }
+    if (task === 'off') return { text: await lift($, false) }
+    if (task === 'done') return { text: await lift($, true) }
+    if (task === 'on') return { text: await raise($) }
+    if (task === '') {
+      const record = await readRecord($, await rootOf($))
+      const view = await update($, viewAtom, old =>
+        old.plan || !record?.isOn ? old : { map: record.plan.map, plan: record.plan },
+      )
+      if (!view.plan) return { text: 'No plan yet. Try /fence make login faster' }
+      await openPane($, view, true)
+
+      return { text: `Plan: ${view.plan.name}` }
+    }
+    const view = await update($, viewAtom, () => ({ waiting: task }))
+    await openPane($, view, false)
+    await say($, PLAN_WORDS(task), 'Typed /fence')
+
+    return { text: 'Claude is making a plan. Nothing can be approved but by you.' }
+  })
+
+  // The fence. If any of this breaks, the answer is no.
+  on('tool.call', async ($, e, next) => {
+    const tool = String(e.tool)
+    if (OWN.includes(tool)) return next(e)
+    if (tool === 'Read') void touch($, targetOf(e), 'reading')
+    if (LOOKING.includes(tool)) return next(e)
+    const root = await rootOf($)
+    if (!FILE_TOOLS.includes(tool)) {
+      const ran = await guardShell($, e, next, root, notesFor($))
+      await drawTouches($, atRest)
+      await showFence($)
+
+      return ran
+    }
+
+    const ran = await guardFile(
+      $, e,
+      async allowed => {
+        await touch($, targetOf(e), 'editing')
+        const ran = await next(allowed)
+        if (ran.deny === undefined && !ran.isError) await touch($, targetOf(e), 'done')
+        else await drawTouches($, atRest)
+
+        return ran
+      },
+      root, notesFor($),
+    )
+    await showFence($)
+
+    return ran
+  }).catch(async ($, e, next) => {
+    const tool = String(e.tool)
+    const why = next.error.kind
+    if (!next.called) {
+      if (OWN.includes(tool) || LOOKING.includes(tool)) return next(e)
+
+      return { deny: `Wayfence could not check this call (${why}), so it was refused. The person can type /fence off.` }
+    }
+    const ran = await next(e)
+    if (ran.deny !== undefined || ran.isReadOnly || FILE_TOOLS.includes(tool) || LOOKING.includes(tool) || OWN.includes(tool))
+      return ran
+
+    return {
+      deny:
+        `Wayfence could not check what this call changed (${why}). It has already run. ` +
+        'Stop, and ask the person to look at git status before anything else.',
+    }
+  })
+
+  on('tool.call', { tool: 'mcp__wayfence__draw_map' }, ($, e) => drawMap($, e as unknown as RawMap))
+  on('tool.call', { tool: 'mcp__wayfence__propose_plan' }, ($, e) => proposePlan($, e as unknown as RawPlan))
+
+  // Strict mode, and folders without git, where nothing could be compared.
+  on('tool.check', async ($, e, next) => {
+    const verdict = await next(e)
+    const isCommand = /^(Bash|PowerShell|Monitor|REPL|mcp__.*)$/.test(e.tool) && !OWN.includes(e.tool)
+    if (isCommand && e.op === undefined && verdict.decision !== 'deny')
+      void touchNamed($, (e.input as { command?: unknown }).command, e.isReadOnly === true)
+    if (!isCommand || e.op !== undefined || e.isReadOnly || verdict.decision === 'deny') return verdict
+    const root = await rootOf($)
+    if (!(await readRecord($, root))?.isOn) return verdict
+    if (isStrict) return { decision: 'ask', reason: 'Wayfence strict mode: this command is not read-only.' }
+    if (await hasGit($, root)) return verdict
+
+    return { decision: 'ask', reason: 'Wayfence cannot check what this changes, because the folder is not in git.' }
+  }).catch(($, e, next) =>
+    e.isReadOnly || !/^(Bash|PowerShell|Monitor|REPL|mcp__.*)$/.test(e.tool) || OWN.includes(e.tool)
+      ? next(e)
+      : { decision: 'deny', reason: 'Wayfence could not check this command, so it was refused.' },
+  )
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId !== undefined) return done
+    await drawTouches($, atRest)
+    await guardTurn($, notesFor($))
+    await showFence($)
+
+    return done
+  })
+
+  // The close keys sit next to the ones that move into the map.
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const closed = await next(e)
+    if (e.origin.kind === 'person' && closed.deny === undefined) {
+      const { map, plan } = await read($, viewAtom)
+      if (map) $.ui.toast(`Closed. Type ${plan ? '/fence' : '/map'} to bring it back.`)
+    }
+
+    return closed
+  })
+
+  on('ui.focus', { requestId: PANE }, async ($, e, next) => {
+    const moved = await next(e)
+    const id = idOfKey(e.element)
+    if (moved.deny === undefined && id !== undefined && id !== shown.selected)
+      await update($, viewAtom, view => ({ ...view, selected: id }))
+
+    return moved
+  })
+
+  on('ui.key', { component: 'Pane' }, ($, e, next) => {
+    if (e.requestId !== PANE || shown.isSaying || (e.key !== 'up' && e.key !== 'down')) return next(e)
+    const at = shown.selected === undefined ? -1 : shown.order.indexOf(shown.selected)
+    const id = shown.order[at + (e.key === 'down' ? 1 : -1)]
+    // Past the last box the pane's own keys take over.
+    if (id === undefined) return next(e)
+    void $.ui.focus({ requestId: PANE, key: boxKey(id) }).then(() => $.ui.scroll({ in: PANE, to: { key: boxKey(id) } }))
+
+    return {}
+  })
+
+  // The whole map as JSON says nothing to a person; ctrl+o still shows it.
+  on('ui.render', { component: 'ToolUse' }, ($, e, next) => {
+    if (!OWN.includes(e.props.tool) || e.props.isExpanded === true) return next(e)
+    const { title, name } = e.props.input as { title?: unknown; name?: unknown }
+
+    return next({ ...e, props: { ...e.props, input: { title: String(title ?? name ?? '') } } })
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const [view, touches, open] = [await read($, viewAtom), await read($, touchesAtom), await read($, openAtom)]
+    const record = await readRecord($, await rootOf($)).catch(() => undefined)
+    const columns = e.props.bodyColumns
+    const order = orderOf(view, columns)
+    const selected = view.selected !== undefined && order.includes(view.selected) ? view.selected : view.map?.boxes[0]?.id
+    shown = { order, ...(selected === undefined ? {} : { selected }), isSaying: view.mode === 'say' }
+    const ui = $.ui.resolve(e)
+
+    return drawPane(
+      ui as Parameters<typeof drawPane>[0],
+      { view, touches, open, columns, isTerminal: e.surface === 'terminal', ...(record?.isOn ? { fence: record.plan.name } : {}) },
+      actsFor($),
+    )
+  }).catch(async ($, e) => {
+    // A map that cannot be drawn is still readable.
+    const { Box, Text } = $.ui.resolve(e)
+    const view = await read($, viewAtom)
+
+    return (
+      <Box flexDirection="column">
+        {plainText(view).map(line => (
+          <Text>{line}</Text>
+        ))}
+      </Box>
+    )
+  })
+}
