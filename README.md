@@ -1,0 +1,99 @@
+# Wayfence
+
+**One map, shared by you and the agent.** Claude draws its plan as a map in your terminal. You change it by talking, then approve it. If Claude then tries to change a file outside the plan, Wayfence stops it and asks you.
+
+![Claude proposes a plan as a map, it is approved, and an edit outside it is stopped](docs/demo.gif)
+
+Wayfence is a mod for [Claude Code](https://code.claude.com). It runs on your machine: no server, no account, no tracking. It adds about 100 tokens to a request when you are not using it.
+
+## Install
+
+You need Claude Code 2.1.339 or later (tested on 2.1.358, on macOS). At its prompt:
+
+```text
+/plugin install wayfence --marketplace hammafataka/wayfence
+```
+
+Or run it from a copy of this repo: `claude --plugin-dir ./wayfence`
+
+## Use it
+
+**Ask for a map.** `/map how does login work`
+
+Claude reads the code and draws boxes and arrows. Wayfence looks up every place Claude names. Solid means the place exists; dashed means it is a guess. That proves the place is there, not that Claude's description of it is right.
+
+**Ask for a plan.** `/fence make login faster`
+
+The same map, with each box that will change marked `change` or `new` and its exact files listed. Nothing can be edited outside those files once you approve.
+
+| Command | What it does |
+| --- | --- |
+| `/map [question]` | Draw a map, or reopen the last one |
+| `/fence <task>` | Ask Claude for a plan |
+| `/fence` | Reopen the plan |
+| `/fence status` | What is allowed, and what changed outside it |
+| `/fence off`, `/fence on` | Lift the fence, put it back |
+| `/fence done` | The task is finished: mark the plan done and lift the fence |
+
+If another command already has the name, use `/wayfence-map` and `/wayfence-fence`.
+
+Press Ctrl+X then Tab to move the keyboard into the map:
+
+| Key | Action |
+| --- | --- |
+| Tab, Up, Down | Move between boxes |
+| `w` | Ask why this is here |
+| `e` | Tell Claude what to change about this box |
+| `o` | Open the file at that line |
+| `a` | Approve the plan |
+| Esc | Back to the prompt |
+
+## What the fence does
+
+| Claude | Wayfence |
+| --- | --- |
+| edits a file in the plan | lets it through to Claude Code's usual permission check |
+| edits a file outside it | stops the edit before it happens, and asks you |
+| runs a command | compares the repo before and after, and asks you about anything that changed outside the plan |
+
+The question carries Claude's own reason for needing the file. Wayfence gets it with one short extra request to Claude, only when it is about to ask you. It is Claude's claim, not something Wayfence has checked.
+
+This holds in every permission mode, `bypassPermissions` included, and for subagents. If nobody answers, the answer is no. If Wayfence itself breaks, the edit is refused.
+
+A command has already run by the time its changes are seen. You can add the files to the plan, keep them, or have them put back. Nothing is put back without your yes, and never over work you had not committed.
+
+## Where the plan is kept
+
+Wayfence puts nothing in your repo, so there is nothing to commit or ignore. It keeps the approved plan itself, in Claude Code's plugin storage on your computer.
+
+- Each working folder has one plan. Approving a new one replaces it for good. Use git worktrees for two tasks at once.
+- The fence stays on after `/clear`, in new sessions, and when you switch branches or undo the work. `/fence off` or `/fence done` lifts it.
+
+## Known gaps
+
+Wayfence keeps an agent from drifting. **It is not a security boundary.**
+
+- Commands can change files that git ignores, or files outside the repo (Wayfence's own saved plan included), without being noticed.
+- If you edit a file while a command runs, or while one is left running in the background, Wayfence cannot tell your change from Claude's.
+- A command left running can write after the last check of a turn. It is caught at the next command or the end of the next turn.
+- In a folder without git nothing can be compared, so every command that is not read-only asks you first.
+- Claude Code can unload all installed mods if they crash repeatedly. The fence is then gone until you restart it or run `/reload-plugins`.
+
+## Settings
+
+In `/config`:
+
+- **Strict mode** (off): while the fence is on, ask before every command that is not read-only.
+- **Editor**: what `o` opens files with, such as `code` or `nvim`. Empty means `VISUAL`, then `EDITOR`, then VS Code.
+
+## Develop
+
+```sh
+claude plugin validate --strict .
+claude plugin test .
+claude --plugin-dir .
+```
+
+There is no build step. `hooks/vendor/dagre.js` is [dagre](https://github.com/dagrejs/dagre) bundled once; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). How it all should behave is in [SPEC.md](SPEC.md).
+
+MIT licence.
