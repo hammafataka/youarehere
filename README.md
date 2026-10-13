@@ -54,13 +54,16 @@ Press Ctrl+X then Tab to move the keyboard into the map:
 | --- | --- |
 | edits a file in the plan | lets it through to Claude Code's usual permission check |
 | edits a file outside it | stops the edit before it happens, and asks you |
-| runs a command | compares the repo before and after, and asks you about anything that changed outside the plan |
+| runs a command that changes or removes a file outside it | on a Mac, stops the write before it happens, and asks you |
+| runs any command | compares the repo before and after, and asks you about anything else that changed outside the plan |
 
 The question carries Claude's own reason for needing the file. Wayfence gets it with one short extra request to Claude, only when it is about to ask you. It is Claude's claim, not something Wayfence has checked.
 
 This holds in every permission mode, `bypassPermissions` included, and for subagents. If nobody answers, the answer is no. If Wayfence itself breaks, the edit is refused.
 
-A command has already run by the time its changes are seen. You can add the files to the plan, keep them, or have them put back. Nothing is put back without your yes, and never over work you had not committed.
+**Commands on a Mac** run under rules that macOS enforces, for everything the command starts too. The command you see and approve is unchanged. A blocked command fails with "not permitted" and may have done part of its work by then. If you add the file to the plan, Claude runs it again.
+
+Some changes are still found only afterwards: new files that git does not ignore, whatever git itself writes (a checkout stopped half-way would leave a mess), and programs that were already running, such as Docker. You can add those files to the plan, keep them, or have them put back. Nothing is put back without your yes, and never over work you had not committed.
 
 ## Where the plan is kept
 
@@ -69,12 +72,25 @@ Wayfence puts nothing in your repo, so there is nothing to commit or ignore. It 
 - Each working folder has one plan. Approving a new one replaces it for good. Use git worktrees for two tasks at once.
 - The fence stays on after `/clear`, in new sessions, and when you switch branches or undo the work. `/fence off` or `/fence done` lifts it.
 
+## When commands are only checked afterwards
+
+`/fence status` says which it is, and why. The block is left out:
+
+- on Linux and Windows
+- while Claude Code's own sandbox is on, because one cannot run inside the other
+- if you set `CLAUDE_CODE_SHELL_PREFIX` yourself, because the block uses that variable while a command starts
+- if the plan is spread over so many folders that the rules would slow every command down
+
+A program that brings its own sandbox, such as Chromium in browser tests or `swift build`, may refuse to start inside the block. Turn off **Stop commands first** if you hit that.
+
 ## Known gaps
 
 Wayfence keeps an agent from drifting. **It is not a security boundary.**
 
 - Commands can change files that git ignores, or files outside the repo (Wayfence's own saved plan included), without being noticed.
 - If you edit a file while a command runs, or while one is left running in the background, Wayfence cannot tell your change from Claude's.
+- On a Mac, a command left running keeps the rules it started with, even after you add a file to the plan or lift the fence. Restart it, for example a dev server.
+- On a Mac, in a folder with nothing planned, a command can make a new file but cannot change or remove it again, unless git ignores it.
 - A command left running can write after the last check of a turn. It is caught at the next command or the end of the next turn.
 - In a folder without git nothing can be compared, so every command that is not read-only asks you first.
 - Claude Code can unload all installed mods if they crash repeatedly. The fence is then gone until you restart it or run `/reload-plugins`.
@@ -83,6 +99,7 @@ Wayfence keeps an agent from drifting. **It is not a security boundary.**
 
 In `/config`:
 
+- **Stop commands first** (on): stop a command before it changes a file outside the plan. macOS only.
 - **Strict mode** (off): while the fence is on, ask before every command that is not read-only.
 - **Editor**: what `o` opens files with, such as `code` or `nvim`. Empty means `VISUAL`, then `EDITOR`, then VS Code.
 

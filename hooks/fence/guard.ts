@@ -4,6 +4,8 @@ import type { FenceRecord } from '../../types'
 import { recordOf, withFiles } from '../plan/approve'
 import { git, readRecord, updateRecord } from '../plan/store'
 import { folded, isAbsolute, isInPlan, isPlaceable, keyOf, planFiles, slashed, within } from './paths'
+import { takeGuarded } from './block'
+import { refusedFiles, wasRefused } from './profile'
 import { reasonFor, saidWhy } from './reason'
 import { ABSENT, changedPaths, parseRaw, parseStatus, staysBehind, type Moved, type Snapshot } from './shell'
 
@@ -349,6 +351,51 @@ export async function guardFile(
   return next(e)
 }
 
+/** A command that the block stopped at a file: the person says whether the plan should hold it. */
+async function settleRefused(
+  $: EngineInterface, e: ToolCallInput, ran: ToolCallResult, root: string, notes: Notes,
+): Promise<Verdict> {
+  const guarded = takeGuarded(e.tool_use_id)
+  const output = ran.text ?? ''
+  if (guarded === undefined || ran.isReadOnly) return { isSettled: true }
+  if (!wasRefused(output))
+    return e.tool === 'Monitor' || staysBehind(e as unknown as { run_in_background?: unknown; command?: unknown })
+      ? {
+          isSettled: true,
+          note:
+            'Wayfence: this runs on under the fence as it is now. "Not permitted" in its output means a file outside the approved plan. ' +
+            'When the plan changes, stop it and start it again.',
+        }
+      : { isSettled: true }
+  const record = await readRecord($, root)
+  if (!record?.isOn) return { isSettled: true }
+  const { command } = e as unknown as { command?: unknown }
+  const files = refusedFiles(output, typeof command === 'string' ? command : '', root, guarded)
+  // Without an error the words may be a test's or a log's. Claude can tell; the person is not asked about a guess.
+  if (files.length === 0 || !ran.isError)
+    return {
+      isSettled: true,
+      note:
+        (files.length === 0 ? 'Wayfence: "not permitted" can be the fence.' : `Wayfence: the fence may have stopped a write to ${list(files)}.`) +
+        ' While it is on, a command cannot change files outside the approved plan. If the task needs one, change it with Edit, so the person is asked.',
+    }
+  const [it, them] = files.length === 1 ? ['a file', 'it'] : [`${files.length} files`, 'them']
+  const why = await reasonFor($, e.agentId, list(files), record.plan.name, `Your ${e.tool} call was stopped before it could change ${them}${commandOf(e)}.`)
+  const yes = files.length === 1 ? ADD : ADD_ALL
+  const answer = await ask(
+    $,
+    `Claude's ${e.tool} call tried to change ${it} outside the plan "${record.plan.name}": ${list(files)}. Wayfence stopped it, so ${files.length === 1 ? 'the file is' : 'the files are'} as before.\n\n${saidWhy(why)}\n\nWhat should happen?`,
+    [yes, KEEP_OUT],
+  )
+  if (answer !== yes) return { isSettled: false, note: refusal(record, list(files), answer) }
+  await notes.changed(await addFiles($, root, files))
+
+  return {
+    isSettled: true,
+    note: `Wayfence: the person added ${list(files)} to the plan. Run the command again if you still need it. Parts of it may already have happened.`,
+  }
+}
+
 /** Every other tool: what changed on disk is compared before and after. */
 export async function guardShell(
   $: EngineInterface, e: ToolCallInput, next: Next, root: string, notes: Notes,
@@ -374,13 +421,14 @@ export async function guardShell(
   else if (loose?.root === root) loose.last = after
   const verdict = await settle($, root, before, after, notes, `Claude's ${e.tool} call`, (files, plan) =>
     reasonFor($, e.agentId, files, plan, `Your ${e.tool} call already changed it${commandOf(e)}.`))
+  const refused = await settleRefused($, e, ran, root, notes)
   running.delete(e.tool_use_id)
-  if (verdict.isSettled)
-    return verdict.note === undefined ? ran : { ...ran, context: [...(ran.context ?? []), verdict.note] }
+  const said = [verdict.note, refused.note].filter(note => note !== undefined)
+  if (verdict.isSettled && refused.isSettled) return said.length === 0 ? ran : { ...ran, context: [...(ran.context ?? []), ...said] }
 
   const output = (ran.text ?? '').slice(0, 4000)
 
-  return { deny: `Wayfence: ${verdict.note}${output === '' ? '' : `\n\nThe call's output:\n${output}`}` }
+  return { deny: `${said.join(' ').replace(/^(?!Wayfence)/, 'Wayfence: ')}${output === '' ? '' : `\n\nThe call's output:\n${output}`}` }
 }
 
 /** At the end of a turn: commands that never reported back, or run on. */

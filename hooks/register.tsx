@@ -1,9 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
-import type { Plan, Touch, View, WayMap } from '../types'
+import type { FenceRecord, Plan, Touch, View, WayMap } from '../types'
+import { dropBlock, rulesFor, runBlocked, SHELLS } from './fence/block'
 import {
-  ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, LOOKING, placeOf, resetGuard, targetOf, type Notes,
+  ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, isCaseBlind, LOOKING, placeOf, resetGuard, targetOf, type Notes,
 } from './fence/guard'
 import { isInPlan, planFiles } from './fence/paths'
 import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from './map/check'
@@ -263,7 +264,16 @@ async function raise($: EngineInterface): Promise<string> {
   return `The fence is on for "${record.plan.name}".`
 }
 
-async function status($: EngineInterface, isStrict: boolean): Promise<string> {
+/** What the block would do for the next command. It only tells, so a failure is an answer too. */
+async function blockNow($: EngineInterface, root: string, record: FenceRecord): ReturnType<typeof rulesFor> {
+  try {
+    return await rulesFor($, root, record, await isCaseBlind($, root))
+  } catch (error) {
+    return { reason: String(error) }
+  }
+}
+
+async function status($: EngineInterface, isStrict: boolean, isBlocking: boolean): Promise<string> {
   const root = await rootOf($)
   const record = await readRecord($, root)
   const { plan } = await read($, viewAtom)
@@ -271,13 +281,19 @@ async function status($: EngineInterface, isStrict: boolean): Promise<string> {
   if (!record?.isOn) return `The fence is off.${draft}`
   const open = await read($, openAtom)
   await showFence($)
+  const isInGit = await hasGit($, root)
+  const block = isBlocking && isInGit ? await blockNow($, root, record) : { reason: 'blocking is off in /config' }
 
   return [
     `The fence is on for "${record.plan.name}", approved ${record.plan.approvedAt ?? 'at an unknown time'}.`,
     ...planFiles(record.plan).map(path => `  ${path}`),
     ...record.extras.map(path => `  ${path} (outside the repo, allowed by you)`),
     ...(open.length > 0 ? [`Changed outside the plan and not accepted: ${open.join(', ')}`] : []),
-    ...((await hasGit($, root)) ? [] : ['This folder is not in git, so every command that is not read-only asks you first.']),
+    !isInGit
+      ? 'This folder is not in git, so every command that is not read-only asks you first.'
+      : 'rules' in block
+        ? 'Commands are stopped before they change other files.'
+        : `Commands are checked after they ran, not stopped before: ${block.reason}.`,
     ...(isStrict ? ['Strict mode is on.'] : []),
   ].join('\n') + draft
 }
@@ -366,10 +382,13 @@ async function registerCommand($: EngineInterface, name: 'map' | 'fence', descri
 
 export const register: Register = (on, options) => {
   const isStrict = options.strict === true
+  const isBlocking = options.block !== false
   setting = typeof options.editor === 'string' ? options.editor : ''
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
+    // A reload in the middle of a command leaves its variables behind.
+    await dropBlock($).catch(error => $.ui.log(`the block's variables could not be cleared: ${String(error)}`, { to: 'debug' }))
     await $.tool.register(DRAW_MAP)
     await $.tool.register(PROPOSE_PLAN)
     await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question]')
@@ -399,7 +418,7 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: ['fence', 'wayfence-fence'] }, async ($, e) => {
     const task = e.args.trim()
-    if (task === 'status') return { text: await status($, isStrict), isTextDisplayOnly: true }
+    if (task === 'status') return { text: await status($, isStrict, isBlocking), isTextDisplayOnly: true }
     if (task === 'off') return { text: await lift($, false) }
     if (task === 'done') return { text: await lift($, true) }
     if (task === 'on') return { text: await raise($) }
@@ -468,6 +487,20 @@ export const register: Register = (on, options) => {
         'Stop, and ask the person to look at git status before anything else.',
     }
   })
+
+  // The block. It stands in front of the check above and never in its place, so when it cannot be put up the command runs.
+  if (isBlocking)
+    on('tool.run', { tool: SHELLS }, async ($, e, next) => {
+      const root = await rootOf($)
+      const record = await readRecord($, root)
+      if (!record?.isOn || !(await hasGit($, root))) return next(e)
+      const made = await rulesFor($, root, record, await isCaseBlind($, root))
+      if ('rules' in made) return runBlocked($, e.tool_use_id, () => next(e), made)
+      $.ui.log(`no block for this command: ${made.reason}`, { to: 'debug' })
+
+      return next(e)
+      // A command that has started is not started again: a second `next` answers with its result.
+    }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'mcp__wayfence__draw_map' }, ($, e) => drawMap($, e as unknown as RawMap))
   on('tool.call', { tool: 'mcp__wayfence__propose_plan' }, ($, e) => proposePlan($, e as unknown as RawPlan))

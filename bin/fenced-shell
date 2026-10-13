@@ -1,0 +1,19 @@
+#!/bin/bash
+# Claude Code starts a shell command through this while the fence is on.
+# $1 is the command, $WAYFENCE_PROFILE the rules it runs under. See hooks/fence/block.ts.
+rules=$WAYFENCE_PROFILE
+unset WAYFENCE_PROFILE CLAUDE_CODE_SHELL_PREFIX
+
+# A hook of yours that runs at the same moment is not Claude's command. Those load a snapshot of your shell first.
+if [[ -n $CLAUDE_PROJECT_DIR && $1 != *shell-snapshots/* ]]; then exec /bin/sh -c "$1"; fi
+
+# The shell Claude Code would have used without this.
+shell=${CLAUDE_CODE_SHELL:-${SHELL:-/bin/bash}}
+case $1 in
+  *shell-snapshots/snapshot-zsh-*) [[ $shell == */zsh ]] || shell=/bin/zsh ;;
+  *shell-snapshots/snapshot-bash-*) [[ $shell == */bash ]] || shell=/bin/bash ;;
+  *) [[ $shell == */zsh || $shell == */bash ]] || shell=/bin/bash ;;
+esac
+
+if [ -z "$rules" ]; then exec "$shell" -c "$1"; fi
+exec /usr/bin/sandbox-exec -p "$rules" "$shell" -c "$1"

@@ -7,6 +7,12 @@
   "keywords": ["map", "plan", "diagram", "guard", "scope"],
   "types": "./types/index.d.ts",
   "userConfig": {
+    "block": {
+      "type": "boolean",
+      "title": "Stop commands first",
+      "description": "While the fence is on, stop a command before it changes a file outside the plan. macOS only. Off: such changes are found after the command ran.",
+      "default": true
+    },
     "strict": {
       "type": "boolean",
       "title": "Strict mode",

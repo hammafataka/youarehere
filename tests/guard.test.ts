@@ -35,6 +35,11 @@ type World = {
   /** What Claude says when asked why; `undefined` is no answer. */
   reason?: string
   prompts: string[]
+  /** On a Mac, and the variables a command starts with. */
+  isMac: boolean
+  env: Record<string, string>
+  shells: Record<string, string>[]
+  sandbox?: { enabled: boolean }
 }
 
 /** A small folder and a small git beneath the mod, which hears the rest. */
@@ -44,7 +49,8 @@ const world = (on: On, { store: kept, ...start }: Partial<Omit<World, 'store'>> 
     store,
     files: { 'src/auth.ts': 'a', 'src/other.ts': 'o' },
     committed: { 'src/auth.ts': 'a', 'src/other.ts': 'o' },
-    links: {}, answers: [], asked: [], ran: [], isGitBroken: false, isStoreBroken: false, prompts: [], ...start,
+    links: {}, answers: [], asked: [], ran: [], isGitBroken: false, isStoreBroken: false, prompts: [],
+    isMac: true, env: {}, shells: [], ...start,
   }
   on('store.get', (_, e) => {
     if (w.isStoreBroken) throw new Error('planted')
@@ -61,8 +67,13 @@ const world = (on: On, { store: kept, ...start }: Partial<Omit<World, 'store'>> 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.log', () => ({ value: undefined }))
-  on('fs.exists', (_, e) => ({ value: rel(resolve(e.path)) in w.files || isFolder(e.path) }))
-  on('fs.read', (_, e) => ({ value: w.files[rel(e.path)]! }))
+  on('fs.exists', (_, e) => ({ value: e.path === '/usr/bin/sandbox-exec' ? w.isMac : rel(resolve(e.path)) in w.files || isFolder(e.path) }))
+  on('fs.read', (_, e) => {
+    const text = w.files[rel(e.path)]
+    if (text === undefined) throw new Error(`read ${e.path} failed: ENOENT`)
+
+    return { value: text }
+  })
   // No `fs.write` here on purpose: Wayfence puts nothing in the repo, and a try fails the test.
   on('fs.remove', (_, e) => { delete w.files[rel(e.path)]; return { value: undefined } })
   on('fs.stat', (_, e) => {
@@ -78,6 +89,7 @@ const world = (on: On, { store: kept, ...start }: Partial<Omit<World, 'store'>> 
     const dirty = [...new Set([...Object.keys(w.files), ...Object.keys(w.committed)])].filter(f => w.files[f] !== w.committed[f])
     if (w.isGitBroken) return out('', 128)
     if (args[0] === 'rev-parse') return out(args[1] === '--is-inside-work-tree' ? 'true\n' : args[1] === '--show-toplevel' ? `${ROOT}\n` : 'head1\n')
+    if (args[0] === 'ls-files') return out(args.includes('-oi') ? '' : Object.keys(w.files).map(f => `${f}\0`).join(''))
     if (args[0] === 'status') return out(dirty.map(f => `${f in w.files ? (f in w.committed ? ' M' : '??') : ' D'} ${f}\0`).join(''))
     if (args[0] === 'hash-object') return out(((e as unknown as { init?: { stdin?: string }; stdin?: string }).init?.stdin ?? (e as unknown as { stdin?: string }).stdin ?? '').split('\n').filter(Boolean).map(f => `id-${w.files[f]}\n`).join(''))
     if (args[0] === 'cat-file') return out('', args[2]!.split(':')[1]! in w.committed ? 0 : 1)
@@ -101,13 +113,35 @@ const world = (on: On, { store: kept, ...start }: Partial<Omit<World, 'store'>> 
 
     return { result: { questions, answers: { [question]: answer } } as never }
   })
-  on('tool.call', (_, e) => {
-    const input = e as unknown as { tool: string; file_path?: string; command?: string }
-    w.ran.push(input.tool)
-    if (input.command?.startsWith('echo ')) w.files[input.command.split('> ')[1]!] = 'x'
-    if (input.command?.startsWith('break')) w.isGitBroken = true
+  on('env.get', (_, e) => ({ value: w.env[e.name] }))
+  on('env.set', (_, e) => {
+    if (e.value === undefined) delete w.env[e.name]
+    else w.env[e.name] = e.value
 
-    return { result: {}, text: 'ran', ...(input.command === 'ls' ? { isReadOnly: true as const } : {}) }
+    return { value: {} } as never
+  })
+  on('settings.read', () => ({ value: w.sandbox === undefined ? {} : { sandbox: w.sandbox } }) as never)
+  // The shell: `echo x > file` and `break` get past any block, as git or a program already running can. `try file` does not.
+  on('tool.run', { tool: 'Bash' }, (_, e) => {
+    const { command } = e as unknown as { command: string }
+    w.ran.push('Bash')
+    w.shells.push({ ...w.env })
+    const [, file] = /^try (.*)/.exec(command) ?? []
+    const rules = w.env.WAYFENCE_PROFILE ?? ''
+    if (file !== undefined && rules.includes(`"${ROOT}/${file}"`))
+      return { isError: true as const, result: '', text: `Exit code 1\nzsh:1: operation not permitted: ${file}` } as never
+    const [, named] = /^(?:grep|despite) (.*)/.exec(command) ?? []
+    if (named !== undefined) return { result: {}, text: `rm: ${named}: Operation not permitted` } as never
+    const written = file ?? (command.startsWith('echo ') ? command.split('> ')[1] : undefined)
+    if (written !== undefined) w.files[written] = 'x'
+    if (command.startsWith('break')) w.isGitBroken = true
+
+    return { result: {}, text: 'ran', ...(command === 'ls' ? { isReadOnly: true } : {}) } as never
+  })
+  on('tool.call', (_, e) => {
+    w.ran.push((e as unknown as { tool: string }).tool)
+
+    return { result: {}, text: 'ran' }
   })
 
   return w
@@ -329,6 +363,78 @@ describe('commands', () => {
   test('looking is never held up, even by a broken fence', async ($, on) => {
     world(on, { isStoreBroken: true })
     expect((await $.tool.call({ tool: 'Read', file_path: `${ROOT}/src/other.ts` })).deny).toBe(undefined)
+  })
+})
+
+describe('a command under the block', () => {
+  const PREFIX = 'CLAUDE_CODE_SHELL_PREFIX'
+  test('it runs under the rules, and the variables are gone afterwards', async ($, on) => {
+    const w = world(on)
+    expect((await bash($, 'try src/auth.ts')).deny).toBe(undefined)
+    expect(w.shells[0]?.[PREFIX]).toMatch(/\/bin\/fenced-shell$/)
+    expect(w.shells[0]?.WAYFENCE_PROFILE).toMatch(/src\/other\.ts/)
+    expect(w.env).toEqual({})
+    expect(w.asked).toEqual([])
+  })
+  test('a refused file is asked about, with the reason, and stays as it was', async ($, on) => {
+    const w = world(on, { answers: ['Keep it out'], reason: 'It holds the limit.' })
+    expect((await bash($, 'try src/other.ts')).deny).toMatch(/src\/other\.ts/)
+    expect(w.asked.length).toBe(1)
+    expect(w.asked[0]).toMatch(/stopped it, so the file is as before[^]*It holds the limit\./)
+    expect(w.files['src/other.ts']).toBe('o')
+    expect(allowed(w)).toEqual(['src/auth.ts'])
+  })
+  test('added to the plan, Claude is told to run it again, and then it works', async ($, on) => {
+    const w = world(on, { answers: ['Add this to the plan'] })
+    const ran = await bash($, 'try src/other.ts')
+    expect(ran.deny).toBe(undefined)
+    expect((ran.context ?? []).join()).toMatch(/Run the command again/)
+    expect(allowed(w)).toEqual(['src/auth.ts', 'src/other.ts'])
+    await bash($, 'try src/other.ts')
+    expect(w.files['src/other.ts']).toBe('x')
+    expect(w.asked.length).toBe(1)
+  })
+  test('two at once both run under the rules', async ($, on) => {
+    const w = world(on)
+    await Promise.all([bash($, 'try src/auth.ts'), bash($, 'try src/auth.ts'), bash($, 'try src/auth.ts')])
+    expect(w.shells.map(one => PREFIX in one)).toEqual([true, true, true])
+    expect(w.env).toEqual({})
+  })
+  test('looking at code that speaks of a refusal asks nothing', async ($, on) => {
+    const w = world(on)
+    expect((await bash($, 'grep src/other.ts')).deny).toBe(undefined)
+    expect(w.asked).toEqual([])
+  })
+  test('a command that went on after a refusal keeps its result, and Claude is told', async ($, on) => {
+    const w = world(on)
+    const ran = await bash($, 'despite src/other.ts')
+    expect(ran.deny).toBe(undefined)
+    expect((ran.context ?? []).join()).toMatch(/may have stopped a write to src\/other\.ts/)
+    expect(w.asked).toEqual([])
+  })
+  test('with the fence off there is no block', async ($, on) => {
+    const w = world(on, { store: { [KEY]: { ...record(), isOn: false } } })
+    await bash($, 'try src/other.ts')
+    expect(w.shells).toEqual([{}])
+  })
+  test('where it cannot stand the command runs, and the check afterwards still catches it', async ($, on) => {
+    const w = world(on, { isMac: false })
+    expect((await bash($, 'try src/other.ts')).deny).toMatch(/src\/other\.ts/)
+    w.isMac = true
+    w.sandbox = { enabled: true }
+    await bash($, 'try src/auth.ts')
+    expect(w.shells).toEqual([{}, {}])
+  })
+  test("the person's own prefix is never replaced", async ($, on) => {
+    const w = world(on, { env: { [PREFIX]: '/my/wrap' } })
+    await bash($, 'try src/auth.ts')
+    expect(w.shells).toEqual([{ [PREFIX]: '/my/wrap' }])
+    expect(w.env).toEqual({ [PREFIX]: '/my/wrap' })
+  })
+  test('it can be turned off', { options: { block: false } }, async ($, on) => {
+    const w = world(on)
+    await bash($, 'try src/auth.ts')
+    expect(w.shells).toEqual([{}])
   })
 })
 
