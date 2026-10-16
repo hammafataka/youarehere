@@ -139,7 +139,7 @@ const giveTracks = (groups: readonly Group[]) => {
 export const layoutMap = (
   map: WayMap,
   columns: number,
-  note: (box: Box) => string = () => '',
+  foot: (box: Box, max: number) => string = whereOf,
 ): Layout | undefined => {
   // dagre picks the ranks and the order in each. The columns are ours, so that
   // a rank can use the whole width, and so are the rows between the ranks.
@@ -194,8 +194,7 @@ export const layoutMap = (
       for (const item of rank) {
         if (!item.box) continue
         const { box } = item.box
-        const where = whereOf(box, max) || note(box)
-        item.box.rows = [...labelRows(box.label, max), where]
+        item.box.rows = [...labelRows(box.label, max), foot(box, max)]
         item.half = oddHalf(item.box.rows)
       }
       if (widthOf(rank) <= columns) break

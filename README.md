@@ -22,6 +22,12 @@ Or run it from a copy of this repo: `claude --plugin-dir ./wayfence`
 
 Claude reads the code and draws boxes and arrows. Wayfence looks up every place Claude names. Solid means the place exists; dashed means it is a guess. That proves the place is there, not that Claude's description of it is right.
 
+**Show what a branch changes.** `/map pr`
+
+One map of the branch for whoever reviews it. Git says which files changed, and Claude groups them: a box is a part of the system, so 70 files still make a small map. Tests, renames and lockfiles go below it, and a file that Claude left out is named as "Not on the map".
+
+`/map pr copy` copies it as text for any pull request. `/map pr post` puts it in the description of the pull request on GitHub, after asking you. Nobody needs Wayfence to read it.
+
 **Ask for a plan.** `/fence make login faster`
 
 The same map, with each box that will change marked `change` or `new` and its exact files listed. Nothing can be edited outside those files once you approve.
@@ -29,6 +35,9 @@ The same map, with each box that will change marked `change` or `new` and its ex
 | Command | What it does |
 | --- | --- |
 | `/map [question]` | Draw a map, or reopen the last one |
+| `/map pr` | Map what this branch changes |
+| `/map pr copy`, `/map pr post` | Copy that map as text, or put it in the pull request |
+| `/map pr 12` | Open the map in the description of pull request 12 |
 | `/fence <task>` | Ask Claude for a plan |
 | `/fence` | Reopen the plan |
 | `/fence status` | What is allowed, and what changed outside it |
@@ -46,6 +55,7 @@ Press Ctrl+X then Tab to move the keyboard into the map:
 | `e` | Tell Claude what to change about this box |
 | `o` | Open the file at that line |
 | `a` | Approve the plan |
+| `c`, `p` | On the map of a branch: copy it, put it in the pull request |
 | Esc | Back to the prompt |
 
 ## What the fence does
@@ -82,6 +92,13 @@ Wayfence puts nothing in your repo, so there is nothing to commit or ignore. It 
 - if the plan is spread over so many folders that the rules would slow every command down
 
 A program that brings its own sandbox, such as Chromium in browser tests or `swift build`, may refuse to start inside the block. Turn off **Stop commands first** if you hit that.
+
+## Pull request maps
+
+- It shows a reviewer where to look first. The groups and the sentences are Claude's: Wayfence checks that every changed file is named, not that Claude judged it well. The line counts beside each group help you to spot a large change under "routine".
+- Only commits count. `/map pr` tells you how many uncommitted files are left out.
+- Posting uses GitHub's `gh` with the account that is active there, and changes only the part between Wayfence's two marks. On other hosts, use `/map pr copy`.
+- A map from somebody else's pull request is their text. Wayfence checks its places against the commit it was drawn for, when you have that commit, and never passes its words to Claude as yours.
 
 ## Known gaps
 

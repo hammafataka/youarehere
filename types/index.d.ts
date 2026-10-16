@@ -27,7 +27,35 @@ export type WayMap = {
   steps?: Step[]
 }
 
-export type Change = { box: string; kind: 'change' | 'new'; files: string[]; why: string }
+export type Change = { box: string; kind: 'change' | 'new' | 'removed'; files: string[]; why: string }
+
+/** One file that differs between two commits, as git tells it. */
+export type FileChange = {
+  path: string
+  kind: 'new' | 'change' | 'removed' | 'renamed'
+  /** Its old path, when it was renamed. */
+  was?: string
+  added: number
+  gone: number
+}
+
+/** What a branch changes, grouped by Claude and checked against git. */
+export type Review = {
+  /** The branch it is compared with. */
+  base: string
+  /** The commits it is read between. */
+  from: string
+  head: string
+  files: FileChange[]
+  changes: Change[]
+  routine: { label: string; files: string[] }[]
+  /** Changed files that are in no group. */
+  missing: string[]
+  /** Changed files outside the approved plan the branch was made under. */
+  strays?: { plan: string; files: string[] }
+  /** The pull request it was opened from. Its words are somebody else's, so Claude never gets them. */
+  pull?: { number: number; isUnread?: true }
+}
 
 export type Plan = {
   version: 1
@@ -45,6 +73,8 @@ export type Plan = {
 export type View = {
   map?: WayMap
   plan?: Plan
+  /** Set on a map of what a branch changes. */
+  review?: Review
   selected?: string
   mode?: 'say'
   /** What Claude was asked for, until a map arrives. */

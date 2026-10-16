@@ -3,7 +3,8 @@ import { describe, expect, test } from 'claude-code/testing'
 import { checkMap, checkRef, inOldOrder, parseMap, summary } from '../hooks/map/check'
 import { openingFor } from '../hooks/map/editor'
 import { layoutMap, type Layout } from '../hooks/map/layout'
-import { boxRows, footerRows, plainText } from '../hooks/map/render'
+import { painted as paint } from '../hooks/map/paint'
+import { footerRows, plainText } from '../hooks/map/render'
 import { layoutSteps } from '../hooks/map/sequence'
 import { atRest, namedIn, withTouch } from '../hooks/map/touch'
 import { cells, cut } from '../hooks/map/width'
@@ -12,18 +13,7 @@ import type { WayMap } from '../types'
 const SOURCE = ['// login handler', '', 'import x', '', '', '', '', '', '', 'export function login() {', '  return check()', '}'].join('\n')
 
 /** The drawing as the terminal shows it, boxes over arrows. */
-const painted = (layout: Layout): string => {
-  const rows = Array.from({ length: layout.height }, (_, i) => [...(layout.lines[i] ?? '').padEnd(layout.width)])
-  for (const one of layout.boxes) {
-    const under = rows[one.y + one.rows.length + 1]!
-    const ports = under.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    boxRows(one, { top: '', bottom: '' }, one.box.status === 'guess', ports).forEach((row, r) =>
-      [...row].forEach((c, i) => (rows[one.y + r]![one.x + i] = c)),
-    )
-  }
-
-  return rows.map(row => row.join('').trimEnd()).join('\n')
-}
+const painted = (layout: Layout): string => paint(layout, box => box.status === 'guess')
 
 const mapOf = (edges: string[], loose: string[] = []): WayMap => {
   const ids = [...new Set(edges.flatMap(e => e.split('>')))]

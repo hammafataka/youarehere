@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
-import type { FenceRecord, Plan, Touch, View, WayMap } from '../types'
+import type { FenceRecord, FileChange, Plan, Review, Touch, View, WayMap } from '../types'
 import { dropBlock, rulesFor, runBlocked, SHELLS } from './fence/block'
 import {
   ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, isCaseBlind, LOOKING, placeOf, resetGuard, targetOf, type Notes,
@@ -15,6 +15,10 @@ import { layoutSteps } from './map/sequence'
 import { approved, inRepo, parsePlan, recordOf, type RawPlan } from './plan/approve'
 import { cut } from './map/width'
 import { git, readRecord, updateRecord } from './plan/store'
+import { parseReview, type RawReview } from './review/changes'
+import { readMap } from './review/import'
+import { branchOf, describe, fileAt, pullRequest, type Branch } from './review/host'
+import { MOST_TEXT, putIn, reviewText } from './review/text'
 import { DRAW_MAP, PROPOSE_PLAN } from './schema'
 
 const PANE = 'wayfence'
@@ -93,8 +97,8 @@ async function touch($: EngineInterface, given: string, kind: Touch['kind']): Pr
 /** A command says what it touches only in its own words. */
 async function touchNamed($: EngineInterface, command: unknown, isReadOnly: boolean): Promise<void> {
   if (typeof command !== 'string') return
-  const { map, plan } = await read($, viewAtom)
-  const named = namedIn(command, [...new Set((map?.boxes ?? []).flatMap(box => filesOf(box, plan)))])
+  const view = await read($, viewAtom)
+  const named = namedIn(command, [...new Set((view.map?.boxes ?? []).flatMap(box => filesOf(box, view)))])
   if (named.length > 0) await drawTouches($, list => withTouch(list, named, isReadOnly ? 'reading' : 'in use'))
 }
 
@@ -112,12 +116,26 @@ async function openPane($: EngineInterface, view: View, isAsked: boolean): Promi
   return isPlaced
 }
 
-/** Reads the files the refs name and marks each box checked or a guess. */
-async function checked($: EngineInterface, root: string, map: WayMap): Promise<WayMap> {
+/** Reads the files the refs name and marks each box checked or a guess. `gone` are read as they stood in a commit, the others on disk or in the commit `at`. */
+async function checked(
+  $: EngineInterface, root: string, map: WayMap, before?: { commit: string; gone: readonly string[] }, at?: string,
+): Promise<WayMap> {
   const sources = new Map<string, string>()
   await Promise.all(
     refPaths(map).map(async path => {
       try {
+        if (before?.gone.includes(path)) {
+          const text = await fileAt($, root, before.commit, path)
+          if (text !== undefined) sources.set(path, text)
+
+          return
+        }
+        if (at !== undefined) {
+          const text = await fileAt($, root, at, path)
+          if (text !== undefined) sources.set(path, text)
+
+          return
+        }
         const place = await placeOf($, root, `${root}/${path}`)
         if (place?.rel === undefined) return
         const { size, kind } = await $.fs.stat(place.path)
@@ -135,7 +153,8 @@ const failed = (errors: string[]): ToolCallResult => ({
   deny: `Not drawn. Fix these and call again: ${errors.join('; ')}`,
 })
 
-async function drawMap($: EngineInterface, raw: RawMap): Promise<ToolCallResult> {
+async function drawMap($: EngineInterface, raw: RawMap & RawReview): Promise<ToolCallResult> {
+  if (Array.isArray(raw.changes) && raw.changes.length > 0) return drawReview($, raw)
   const root = await rootOf($)
   const old = (await read($, viewAtom)).map
   const parsed = parseMap(raw, `map-${await $.clock.now()}`)
@@ -147,6 +166,109 @@ async function drawMap($: EngineInterface, raw: RawMap): Promise<ToolCallResult>
   if (!isPlaced) $.ui.toast('The map is ready. Type /map to see it.')
 
   return { result: `${summary(map)}. The person sees it${isPlaced ? '' : ' with /map'}.` }
+}
+
+/** A map of what this branch changes: git says which files, Claude groups them. */
+async function drawReview($: EngineInterface, raw: RawMap & RawReview): Promise<ToolCallResult> {
+  const root = await rootOf($)
+  const old = await read($, viewAtom)
+  const parsed = parseMap(raw, `map-${await $.clock.now()}`)
+  if ('errors' in parsed) return failed(parsed.errors)
+  const branch = await branchOf($, root)
+  if ('error' in branch) return failed([branch.error])
+  const drafted = inOldOrder(inRepo(parsed.map, root), old.map)
+  const groups = parseReview(raw, branch.files, drafted, root)
+  if ('errors' in groups) return failed(groups.errors)
+  const { base, from, head, files } = branch
+  const map = await checked($, root, drafted, { commit: from, gone: files.filter(file => file.kind === 'removed').map(file => file.path) })
+  const planned = (await readRecord($, root).catch(() => undefined))?.plan
+  const inPlan = (file: FileChange) => planned !== undefined && isInPlan(planned, file.path, true)
+  const strays = planned && files.some(inPlan) ? { plan: planned.name, files: files.filter(file => !inPlan(file)).map(file => file.path) } : undefined
+  const review: Review = { base, from, head, files, ...groups, ...(strays && strays.files.length > 0 ? { strays } : {}) }
+  const view = await update($, viewAtom, () => ({ map, review }))
+  await update($, touchesAtom, () => [])
+  const isPlaced = await openPane($, view, false)
+  if (!isPlaced) $.ui.toast('The map is ready. Type /map to see it.')
+  const left = groups.missing.length
+
+  return {
+    result:
+      `${summary(map)}. ${files.length} changed files${left === 0 ? ', all of them in a group' : `, ${left} in no group: ${groups.missing.join(', ')}. The person sees them named as not on the map; draw it again if they belong somewhere`}. ` +
+      `The person sees it${isPlaced ? '' : ' with /map'}, and can copy it or put it in the pull request themselves.`,
+  }
+}
+
+/** How the branch moved on since the map was drawn, in words, or nothing. */
+async function behind($: EngineInterface, root: string, review: Review): Promise<string> {
+  const now = await git($, root, ['rev-list', '--count', `${review.head}..HEAD`])
+  const count = Number(now.stdout.trim())
+
+  return now.exitCode !== 0
+    ? 'The branch has other commits than the map shows.'
+    : count > 0
+      ? `The branch has ${count} newer ${count === 1 ? 'commit' : 'commits'} that the map does not show.`
+      : ''
+}
+
+/** Opens the map that stands in a pull request's description. Nothing here changes a branch or fetches one. */
+async function openReview($: EngineInterface, number: number): Promise<string> {
+  const root = await rootOf($)
+  const pull = await pullRequest($, root, number)
+  if ('error' in pull) return pull.error
+  const found = readMap(pull.body, `pull-${number}`, root)
+  if ('error' in found) return `Pull request #${number} ${found.error}`
+  const { review } = found
+  const isHere = (await git($, root, ['cat-file', '-e', `${review.head}^{commit}`])).exitCode === 0
+  const gone = review.files.filter(file => file.kind === 'removed').map(file => file.path)
+  const map = isHere ? await checked($, root, found.map, { commit: review.from, gone }, review.head) : found.map
+  const view = await update($, viewAtom, () => ({ map, review: { ...review, pull: { number, ...(isHere ? {} : { isUnread: true as const }) } } }))
+  await update($, touchesAtom, () => [])
+  await openPane($, view, true)
+
+  return `Opened the map from pull request #${number}.${pull.head === review.head ? '' : ' The pull request has newer commits than this map.'}`
+}
+
+const NO_REVIEW = 'There is no map of a branch yet. /map pr draws one.'
+
+async function copyReview($: EngineInterface): Promise<string> {
+  const { map, review } = await read($, viewAtom)
+  if (!map || !review) return NO_REVIEW
+  if (review.pull) return `This map came from pull request #${review.pull.number}. /map pr draws one of your own branch.`
+  const text = reviewText(map, review)
+  const { isCopied } = await $.ui.copy({ text })
+  const late = await behind($, await rootOf($), review)
+
+  return isCopied ? `Copied: the map as Markdown, for the description of a pull request. ${late}`.trim() : text
+}
+
+async function postReview($: EngineInterface): Promise<string> {
+  const { map, review } = await read($, viewAtom)
+  if (!map || !review) return NO_REVIEW
+  if (review.pull) return `This map came from pull request #${review.pull.number}. /map pr draws one of your own branch.`
+  const root = await rootOf($)
+  const pull = await pullRequest($, root)
+  if ('error' in pull) return `Nothing was posted. ${pull.error} /map pr copy puts the text on the clipboard instead.`
+  const first = putIn(pull.body, reviewText(map, review))
+  if ('error' in first) return `Nothing was posted. ${first.error}`
+  const late = await behind($, root, review)
+  const yes = 'Put it in'
+  const answer = await ask(
+    $,
+    `Put this map in the description of pull request #${pull.number}, "${cut(pull.title, 80)}" (${pull.url})? ` +
+      `${first.isReplacing ? 'It takes the place of the Wayfence map there.' : 'It goes below what is there.'} All other words stay. ${late}`.trim(),
+    [yes, 'Not now'],
+  )
+  if (answer !== yes) return 'Nothing was posted.'
+  // Somebody may have edited the description while the question was open.
+  const now = await pullRequest($, root, pull.number)
+  if ('error' in now) return `Nothing was posted. ${now.error}`
+  const around = putIn(now.body, '')
+  const next = putIn(now.body, reviewText(map, review, MOST_TEXT - ('body' in around ? around.body.length : 0)))
+  if ('error' in next) return `Nothing was posted. ${next.error}`
+  if (next.body.length > MOST_TEXT) return 'Nothing was posted. The description would be longer than GitHub allows.'
+  const { error } = await describe($, root, now, next.body)
+
+  return error === undefined ? `The map is in the description of #${now.number}: ${now.url}` : `Nothing was posted. ${error}`
 }
 
 /** What stands on disk against what the plan says of it. */
@@ -192,7 +314,7 @@ async function proposePlan($: EngineInterface, raw: RawPlan): Promise<ToolCallRe
 
   return {
     result:
-      `${summary(map, box => isNewBox(draft, box))}. ${count} ${count === 1 ? 'file' : 'files'} would change. ` +
+      `${summary(map, box => isNewBox({ plan: draft }, box))}. ${count} ${count === 1 ? 'file' : 'files'} would change. ` +
       'Not approved yet: stop here and wait. The person approves it in the pane, or tells you what to change.',
   }
 }
@@ -301,12 +423,24 @@ async function status($: EngineInterface, isStrict: boolean, isBlocking: boolean
 const MAP_WORDS = (question: string) =>
   `${question}\n\nAnswer with a map: read the code, then call the Wayfence tool mcp__wayfence__draw_map (find it with ToolSearch). After it, one or two sentences are enough.`
 
+const LISTED = 400
+
+const REVIEW_WORDS = ({ base, from, head, files }: Branch) =>
+  `Map what this branch changes against ${base}, for a reviewer who has not seen it.\n\n` +
+  `Read the changes (git diff ${from.slice(0, 12)} ${head.slice(0, 12)} -- <file>), then call the Wayfence tool mcp__wayfence__draw_map (find it with ToolSearch) with boxes, arrows, changes and routine. ` +
+  'Use 4 to 10 boxes: a box is a part of the system, not a file. Add an unchanged box only where the changes make no sense without it. ' +
+  'Put every changed file in one box or in routine. Anything that changes what the code does belongs in a box, even when it is small. After it, one or two sentences are enough.\n\n' +
+  `The ${files.length} changed files, from git:\n` +
+  files.slice(0, LISTED).map(({ path, was, kind, added, gone }) => `${kind}${was === undefined ? '' : ` from ${was}`} ${path} +${added} -${gone}`).join('\n') +
+  (files.length > LISTED ? `\nand ${files.length - LISTED} more: git diff --name-status ${from.slice(0, 12)} ${head.slice(0, 12)}` : '')
+
 const PLAN_WORDS = (task: string) =>
   `${task}\n\nDo not edit anything yet. Read the code, then propose a plan with the Wayfence tool mcp__wayfence__propose_plan (find it with ToolSearch), and wait until I approve it.`
 
 const about = (view: View, root: string): string => {
   const box = view.map?.boxes.find(one => one.id === view.selected) ?? view.map?.boxes[0]
   if (!box) return ''
+  if (view.review?.pull) return `About ${filesOf(box, view).join(', ') || 'a box with no files'}, on a map of pull request #${view.review.pull.number}`
   const files = box.files.length > 0 ? ` (${box.files.join(', ')})` : ''
 
   return `About the box "${box.label}"${files} on the Wayfence ${view.plan ? `plan "${view.plan.name}"` : `map "${view.map?.title}"`}`
@@ -330,7 +464,9 @@ function actsFor($: EngineInterface): Acts {
     const view = await update($, viewAtom, ({ mode: _, ...rest }) => (rest.plan?.state === 'draft' ? { ...rest, asked: words } : rest))
     const again = view.plan
       ? ` Then call mcp__wayfence__propose_plan again with the whole plan, name "${view.plan.name}".`
-      : ' Then draw the map again if it changes.'
+      : view.review
+        ? ' Then call mcp__wayfence__draw_map again, with changes and routine, if the map changes.'
+        : ' Then draw the map again if it changes.'
     await say($, `${about(view, '')}: ${words}${words.endsWith('.') ? '' : '.'}${again}`, 'Typed about a box on the map')
   },
   why: async () => {
@@ -339,6 +475,11 @@ function actsFor($: EngineInterface): Acts {
   },
   open: () => openFile($),
   approve: () => approve($),
+  copy: async () => $.ui.toast((await copyReview($)).startsWith('Copied') ? 'Copied as Markdown.' : 'This terminal has no clipboard. /map pr copy prints the text.'),
+  post: async () => {
+    $.ui.toast(await postReview($))
+    await backToMap($)
+  },
   }
 }
 
@@ -391,7 +532,7 @@ export const register: Register = (on, options) => {
     await dropBlock($).catch(error => $.ui.log(`the block's variables could not be cleared: ${String(error)}`, { to: 'debug' }))
     await $.tool.register(DRAW_MAP)
     await $.tool.register(PROPOSE_PLAN)
-    await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question]')
+    await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question] | pr | pr copy | pr post | pr <number>')
     await registerCommand($, 'fence', 'Ask for a plan as a map, or manage the fence', '<task> | status | off | on | done')
     const record = await readRecord($, await rootOf($))
     await showFence($)
@@ -407,7 +548,20 @@ export const register: Register = (on, options) => {
       if (!view.map) return { text: 'No map yet. Try /map how does login work' }
       await openPane($, view, true)
 
-      return { text: `Map: ${view.map.title}` }
+      return { text: `Map: ${view.map.title}`, isTextDisplayOnly: true }
+    }
+    if (question === 'pr copy') return { text: await copyReview($), isTextDisplayOnly: true }
+    if (question === 'pr post') return { text: await postReview($), isTextDisplayOnly: true }
+    const [, number] = /^pr #?(\d{1,9})$/.exec(question) ?? []
+    if (number !== undefined) return { text: await openReview($, Number(number)), isTextDisplayOnly: true }
+    if (question === 'pr') {
+      const branch = await branchOf($, await rootOf($))
+      if ('error' in branch) return { text: branch.error }
+      await openPane($, await update($, viewAtom, () => ({ waiting: `the changes against ${branch.base}` })), false)
+      await say($, REVIEW_WORDS(branch), 'Typed /map pr')
+      const loose = branch.loose === 0 ? '' : ` ${branch.loose} uncommitted ${branch.loose === 1 ? 'file is' : 'files are'} not part of it.`
+
+      return { text: `Claude is mapping ${branch.files.length} changed ${branch.files.length === 1 ? 'file' : 'files'} against ${branch.base}.${loose}` }
     }
     const view = await update($, viewAtom, () => ({ waiting: question }))
     await openPane($, view, false)

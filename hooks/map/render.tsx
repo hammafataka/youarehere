@@ -1,6 +1,6 @@
 import type { Elements } from 'claude-code'
 
-import type { Box, Change, Plan, Step, Touch, View, WayMap } from '../../types'
+import type { Box, Change, Step, Touch, View, WayMap } from '../../types'
 import { layoutMap, whereOf, type Layout, type Placed } from './layout'
 import { layoutSteps, wrapped, type Sequence } from './sequence'
 import { cells, cut, pad } from './width'
@@ -18,6 +18,8 @@ export type Acts = {
   say: (words: string) => Promise<unknown>
   stopSaying: () => Promise<unknown>
   approve: () => Promise<unknown>
+  copy: () => Promise<unknown>
+  post: () => Promise<unknown>
 }
 
 export type Scene = {
@@ -34,33 +36,40 @@ export const boxKey = (id: string) => `box:${id}`
 export const idOfKey = (key: string | undefined): string | undefined =>
   key?.startsWith('box:') ? key.slice(4) : undefined
 
-export const changeOf = (plan: Plan | undefined, id: string): Change | undefined =>
-  plan?.changes.find(change => change.box === id)
+/** Where a box's change stands: in a plan, or in what a branch changed. */
+export type Marks = Pick<View, 'plan' | 'review'>
+
+export const changeOf = ({ plan, review }: Marks, id: string): Change | undefined =>
+  (plan ?? review)?.changes.find(change => change.box === id)
 
 /** Everything a box stands for: its own files and those its change lists. */
-export const filesOf = (box: Box, plan: Plan | undefined): string[] => [
-  ...new Set([...box.files, ...(changeOf(plan, box.id)?.files ?? [])]),
+export const filesOf = (box: Box, marks: Marks): string[] => [
+  ...new Set([...box.files, ...(changeOf(marks, box.id)?.files ?? [])]),
 ]
 
 /** A planned new file cannot exist yet, so its box is no guess. */
-export const isNewBox = (plan: Plan | undefined, box: Box) => changeOf(plan, box.id)?.kind === 'new'
+export const isNewBox = ({ plan }: Marks, box: Box) => plan !== undefined && changeOf({ plan }, box.id)?.kind === 'new'
 
-export const isGuess = (plan: Plan | undefined, box: Box) => box.status === 'guess' && !isNewBox(plan, box)
+export const isGuess = (marks: Marks, box: Box) => box.status === 'guess' && !isNewBox(marks, box)
 
-const noteFor = (plan: Plan | undefined) => (box: Box) => (isGuess(plan, box) ? 'a guess' : '')
+/** A plan says what will happen, a branch what has. */
+const wordFor = ({ plan }: Marks, change: Change | undefined): string =>
+  change === undefined ? '' : plan === undefined && change.kind === 'change' ? 'changed' : change.kind
+
+const footFor = (marks: Marks) => (box: Box, max: number) => whereOf(box, max) || (isGuess(marks, box) ? 'a guess' : '')
 
 /** What Claude does in each box now; the last touch of a box wins. */
 export const activity = (view: View, touches: readonly Touch[]): Map<string, Touch['kind']> => {
   const now = new Map<string, Touch['kind']>()
   for (const touch of touches)
     for (const box of view.map?.boxes ?? [])
-      if (filesOf(box, view.plan).includes(touch.path)) now.set(box.id, touch.kind)
+      if (filesOf(box, view).includes(touch.path)) now.set(box.id, touch.kind)
 
   return now
 }
 
 export const layoutFor = (view: View, columns: number): Layout | undefined =>
-  view.map && !view.map.steps ? layoutMap(view.map, columns, noteFor(view.plan)) : undefined
+  view.map && !view.map.steps ? layoutMap(view.map, columns, footFor(view)) : undefined
 
 /** The order that Tab and the arrow keys walk the boxes in. */
 export const orderOf = (view: View, columns: number): string[] =>
@@ -86,14 +95,15 @@ export const boxRows = (one: Placed, words: { top: string; bottom: string }, isL
 }
 
 /** The map as plain text: for the desktop, a very narrow pane, and failures. */
-export const plainRow = (map: WayMap, box: Box, plan: Plan | undefined): string => {
+export const plainRow = (map: WayMap, box: Box, marks: Marks): string => {
   const to = map.arrows.filter(a => a.from === box.id).map(a => map.boxes.find(b => b.id === a.to)?.label ?? a.to)
-  const kind = changeOf(plan, box.id)?.kind
+  const change = changeOf(marks, box.id)
+  const isLoose = isGuess(marks, box)
 
   return [
-    isGuess(plan, box) ? '?' : kind === 'new' ? '+' : kind === 'change' ? '~' : '·',
+    isLoose ? '?' : change === undefined ? '·' : { new: '+', change: '~', removed: '-' }[change.kind],
     box.label,
-    isGuess(plan, box) ? '(a guess)' : `(${[kind, whereOf(box, 40)].filter(Boolean).join(', ')})`,
+    isLoose ? '(a guess)' : `(${[wordFor(marks, change), whereOf(box, 40)].filter(Boolean).join(', ')})`,
     ...(to.length > 0 ? [`→ ${to.join(', ')}`] : []),
   ].join(' ')
 }
@@ -104,7 +114,7 @@ export const plainText = (view: View): string[] => {
 
   return [
     view.map.title,
-    ...view.map.boxes.map(box => plainRow(view.map!, box, view.plan)),
+    ...view.map.boxes.map(box => plainRow(view.map!, box, view)),
     ...(view.map.steps ?? []).map((s, i) => `${i + 1}. ${name(s.from)} → ${name(s.to)}: ${s.label}`),
   ]
 }
@@ -115,7 +125,7 @@ const colourOf = (kind: Change['kind'] | undefined, doing: Touch['kind'] | undef
 export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => {
   const { Box: Row, Text, Button, Input } = ui
   const { view, touches, columns } = scene
-  const { map, plan } = view
+  const { map, plan, review } = view
   const doing = activity(view, touches)
 
   const stateWord =
@@ -123,13 +133,14 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const header = (
     <Row flexDirection="row" justifyContent="space-between" width={columns}>
       <Text bold wrap="truncate-end">
-        {plan ? `plan: ${plan.name}` : map ? `map: ${map.title}` : 'Wayfence'}
+        {plan ? `plan: ${plan.name}` : review ? `changes: ${map?.title}` : map ? `map: ${map.title}` : 'Wayfence'}
       </Text>
       <Row flexDirection="row" flexShrink={0}>
+        {review && <Text dimColor>{`${review.pull ? `#${review.pull.number} · ` : ''}${review.files.length} files against ${review.base}`}</Text>}
         {stateWord !== '' && <Text color={plan?.state === 'draft' ? ORANGE : undefined}>{stateWord}</Text>}
         {scene.fence === undefined && plan?.state === 'approved' && <Text dimColor> · fence off</Text>}
         {scene.fence !== undefined && (
-          <Text color={BLUE}>{`${stateWord === '' ? '' : ' · '}fence on${scene.fence === plan?.name ? '' : ` (${scene.fence})`}`}</Text>
+          <Text color={BLUE}>{`${stateWord === '' && !review ? '' : ' · '}fence on${scene.fence === plan?.name ? '' : ` (${scene.fence})`}`}</Text>
         )}
       </Row>
     </Row>
@@ -148,18 +159,18 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const ready = (id: string) => (view.mode === undefined && selected?.id === id ? ({ autoFocus: true } as const) : {})
 
   const card = (one: Placed, lines: readonly string[]) => {
-    const kind = changeOf(plan, one.box.id)?.kind
+    const change = changeOf(view, one.box.id)
     const now = doing.get(one.box.id)
     const last = [...(lines[one.y + one.rows.length + 1] ?? '')]
     const ports = last.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    const rows = boxRows(one, { top: kind ?? '', bottom: now ?? '' }, isGuess(plan, one.box), ports)
+    const rows = boxRows(one, { top: wordFor(view, change), bottom: now ?? '' }, isGuess(view, one.box), ports)
 
     return (
       <Row position="absolute" top={one.y} left={one.x - 1} width={one.width + 1} height={rows.length}>
         <Button key={boxKey(one.box.id)} plain label={one.box.label} {...ready(one.box.id)} onPress={() => acts.select(one.box.id)}>
           <Row flexDirection="column">
             {rows.map(row => (
-              <Text color={colourOf(kind, now)} bold={selected?.id === one.box.id} wrap="truncate-end">
+              <Text color={colourOf(change?.kind, now)} bold={selected?.id === one.box.id} wrap="truncate-end">
                 {row}
               </Text>
             ))}
@@ -185,7 +196,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
 
         return (
           <Button key={boxKey(box.id)} plain {...ready(box.id)} onPress={() => acts.select(box.id)}>
-            {cut(plainRow(map, box, plan), Math.max(8, columns - 10)) + (now ? ` ${now}` : '')}
+            {cut(plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : '')}
           </Button>
         )
       })}
@@ -195,9 +206,9 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
     </Row>
   )
 
-  const known = new Set(map.boxes.flatMap(box => filesOf(box, plan)))
+  const known = new Set(map.boxes.flatMap(box => filesOf(box, view)))
   const stray = touches.filter(touch => !known.has(touch.path)).at(-1)
-  const change = selected && changeOf(plan, selected.id)
+  const change = selected && changeOf(view, selected.id)
 
   return (
     <Row flexDirection="column">
@@ -206,13 +217,19 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
         {sequence ? canvas(sequence) : drawn ? canvas(drawn) : list()}
       </Row>
       {stray && <Text dimColor>{`Also ${stray.kind === 'done' ? 'touched' : stray.kind}: ${stray.path}`}</Text>}
+      {review?.pull?.isUnread && (
+        <Text color={ORANGE}>{`Nothing is checked: the commit of this map is not here. Run git fetch origin pull/${review.pull.number}/head`}</Text>
+      )}
+      {review && review.missing.length > 0 && (
+        <Text color={ORANGE}>{`Changed, but not on the map: ${review.missing.join(', ')}`}</Text>
+      )}
       {scene.open.length > 0 && (
         <Text color={ORANGE}>{`Outside the plan, not accepted: ${scene.open.join(', ')}`}</Text>
       )}
       {selected && (
         <Text>
           <Text bold>{selected.label}</Text>
-          {` > ${detail(map, selected, change, plan)}`}
+          {` > ${detail(map, selected, change, view)}`}
         </Text>
       )}
       {change && <Text dimColor>{change.files.join(', ')}</Text>}
@@ -232,6 +249,8 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
           <Button key="why" plain hotkey="w" onPress={() => acts.why()}>why</Button>
           <Button key="open" plain hotkey="o" onPress={() => acts.open()}>open</Button>
+          {review && !review.pull && <Button key="copy" plain hotkey="c" onPress={() => acts.copy()}>copy as text</Button>}
+          {review && !review.pull && <Button key="post" plain hotkey="p" onPress={() => acts.post()}>put in pull request</Button>}
           {plan?.state === 'draft' && (
             <Button key="approve" plain hotkey="a" onPress={() => acts.approve()}>approve</Button>
           )}
@@ -248,27 +267,27 @@ export const stepLine = (map: WayMap, step: Step, i: number): string => {
 }
 
 /** Rows the words about a box need at most, so the pane opens tall enough. */
-export const footerRows = ({ map, plan }: View, columns: number): number =>
+export const footerRows = (view: View, columns: number): number =>
   Math.max(
     2,
-    ...(map?.boxes ?? []).map(box => {
-      const change = changeOf(plan, box.id)
+    ...(view.map?.boxes ?? []).map(box => {
+      const change = changeOf(view, box.id)
 
       return (
-        wrapped(`${box.label} > ${detail(map!, box, change, plan)}`, columns).length +
+        wrapped(`${box.label} > ${detail(view.map!, box, change, view)}`, columns).length +
         (change ? wrapped(change.files.join(', '), columns).length : 0)
       )
     }),
   )
 
 /** What the pane says about the selected box: why it changes, else what it leads to. */
-export const detail = (map: WayMap, box: Box, change: Change | undefined, plan: Plan | undefined): string => {
+export const detail = (map: WayMap, box: Box, change: Change | undefined, marks: Marks): string => {
   if (change) return change.why
   const name = (id: string) => map.boxes.find(b => b.id === id)?.label ?? id
   const out = map.arrows
     .filter(arrow => arrow.from === box.id)
     .map(arrow => (arrow.label ? `${arrow.label} → ${name(arrow.to)}` : `→ ${name(arrow.to)}`))
-  if (isGuess(plan, box)) return 'a guess: Wayfence could not find this in the code'
+  if (isGuess(marks, box)) return 'a guess: Wayfence could not find this in the code'
 
   return out.join(', ') || (box.ref?.path ?? box.files[0] ?? 'nothing more is known')
 }

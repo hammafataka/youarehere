@@ -50,6 +50,28 @@ export const DRAW_MAP = {
       title: { type: 'string', description: 'Two to four words' },
       boxes,
       arrows,
+      changes: {
+        type: 'array',
+        description: 'Only for a map of what a branch or pull request changes: one entry for each box with changed files. Leave out boxes that stay the same.',
+        items: {
+          type: 'object',
+          properties: {
+            box: { type: 'string', description: 'The id of the box' },
+            files: { type: 'array', items: { type: 'string' }, description: 'The changed files of this box, exact' },
+            why: { type: 'string', description: 'One short sentence: what is different now, and why' },
+          },
+          required: ['box', 'files', 'why'],
+        },
+      },
+      routine: {
+        type: 'array',
+        description: 'Only beside changes: changed files a reviewer can skim, such as tests, renames, lockfiles and generated code',
+        items: {
+          type: 'object',
+          properties: { label: { type: 'string' }, files: { type: 'array', items: { type: 'string' } } },
+          required: ['label', 'files'],
+        },
+      },
       steps: {
         type: 'array',
         description: 'Only for a sequence diagram: the messages in time order, between at most 5 boxes, in short words',
