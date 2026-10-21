@@ -22,6 +22,10 @@ Or run it from a copy of this repo: `claude --plugin-dir ./wayfence`
 
 Claude reads the code and draws boxes and arrows. Wayfence looks up every place Claude names. Solid means the place exists; dashed means it is a guess. That proves the place is there, not that Claude's description of it is right.
 
+**Come back to a map.** `/map`, `/map list`, `/map open 2`
+
+Wayfence keeps the last 12 maps of each folder on your computer, not in the repo. When the code a box stands on has changed since, the box says `outdated`, and `gone` when its place no longer exists. Code that only moved is not marked. Press `r` to have Claude update the map.
+
 **Show what a branch changes.** `/map pr`
 
 One map of the branch for whoever reviews it. Git says which files changed, and Claude groups them: a box is a part of the system, so 70 files still make a small map. Tests, renames and lockfiles go below it, and a file that Claude left out is named as "Not on the map".
@@ -35,6 +39,7 @@ The same map, with each box that will change marked `change` or `new` and its ex
 | Command | What it does |
 | --- | --- |
 | `/map [question]` | Draw a map, or reopen the last one |
+| `/map list`, `/map open 2` | The maps kept for this folder |
 | `/map pr` | Map what this branch changes |
 | `/map pr copy`, `/map pr post` | Copy that map as text, or put it in the pull request |
 | `/map pr 12` | Open the map in the description of pull request 12 |
@@ -55,6 +60,7 @@ Press Ctrl+X then Tab to move the keyboard into the map:
 | `e` | Tell Claude what to change about this box |
 | `o` | Open the file at that line |
 | `a` | Approve the plan |
+| `r` | On an outdated map: have Claude update it |
 | `c`, `p` | On the map of a branch: copy it, put it in the pull request |
 | Esc | Back to the prompt |
 

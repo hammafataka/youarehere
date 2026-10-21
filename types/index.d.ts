@@ -69,12 +69,30 @@ export type Plan = {
   state: 'draft' | 'approved' | 'done'
 }
 
+/** How a box of an older map stands to the code of today. */
+export type Stale = 'outdated' | 'gone'
+
+/** A map Wayfence keeps between sessions, outside the repo. */
+export type SavedMap = {
+  id: string
+  /** The folder it was drawn in. */
+  root: string
+  at: number
+  map: WayMap
+  /** What each box stood on when it was drawn. */
+  prints: Record<string, string>
+  /** The box of another map that this one looks inside. */
+  parent?: { map: string; box: string }
+}
+
 /** What the pane shows. `mode` is `say` while the person types about a box. */
 export type View = {
   map?: WayMap
   plan?: Plan
   /** Set on a map of what a branch changes. */
   review?: Review
+  /** Boxes whose code changed since the map was drawn. */
+  stale?: Record<string, Stale>
   selected?: string
   mode?: 'say'
   /** What Claude was asked for, until a map arrives. */

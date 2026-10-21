@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
 
-import type { FenceRecord, FileChange, Plan, Review, Touch, View, WayMap } from '../types'
+import type { FenceRecord, FileChange, Plan, Review, Stale, Touch, View, WayMap } from '../types'
 import { dropBlock, rulesFor, runBlocked, SHELLS } from './fence/block'
 import {
   ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, isCaseBlind, LOOKING, placeOf, resetGuard, targetOf, type Notes,
@@ -11,6 +11,7 @@ import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from '
 import { openingFor } from './map/editor'
 import { atRest, namedIn, withTouch } from './map/touch'
 import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, type Acts } from './map/render'
+import { listText, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
 import { layoutSteps } from './map/sequence'
 import { approved, inRepo, parsePlan, recordOf, type RawPlan } from './plan/approve'
 import { cut } from './map/width'
@@ -116,22 +117,17 @@ async function openPane($: EngineInterface, view: View, isAsked: boolean): Promi
   return isPlaced
 }
 
-/** Reads the files the refs name and marks each box checked or a guess. `gone` are read as they stood in a commit, the others on disk or in the commit `at`. */
-async function checked(
-  $: EngineInterface, root: string, map: WayMap, before?: { commit: string; gone: readonly string[] }, at?: string,
-): Promise<WayMap> {
+/** The text of each file. `gone` are read as they stood in a commit, the others on disk or in the commit `at`. */
+async function sourcesOf(
+  $: EngineInterface, root: string, paths: readonly string[], before?: { commit: string; gone: readonly string[] }, at?: string,
+): Promise<Map<string, string>> {
   const sources = new Map<string, string>()
   await Promise.all(
-    refPaths(map).map(async path => {
+    paths.map(async path => {
       try {
-        if (before?.gone.includes(path)) {
-          const text = await fileAt($, root, before.commit, path)
-          if (text !== undefined) sources.set(path, text)
-
-          return
-        }
-        if (at !== undefined) {
-          const text = await fileAt($, root, at, path)
+        const commit = before?.gone.includes(path) ? before.commit : at
+        if (commit !== undefined) {
+          const text = await fileAt($, root, commit, path)
           if (text !== undefined) sources.set(path, text)
 
           return
@@ -146,7 +142,48 @@ async function checked(
     }),
   )
 
-  return checkMap(map, sources)
+  return sources
+}
+
+/** Reads the files the refs name and marks each box checked or a guess. */
+async function checked(
+  $: EngineInterface, root: string, map: WayMap, before?: { commit: string; gone: readonly string[] }, at?: string,
+): Promise<WayMap> {
+  return checkMap(map, await sourcesOf($, root, refPaths(map), before, at))
+}
+
+/** Looks at the code again for the map on screen, and marks the boxes it has left behind. Never in the way of the work. */
+async function lookAgain($: EngineInterface): Promise<View> {
+  const view = await read($, viewAtom)
+  try {
+    if (!view.map || view.plan || view.review) return view
+    const root = await rootOf($)
+    const kept = (await savedMaps($, root)).find(one => one.id === view.map?.id)
+    if (!kept) return view
+    const { map, stale } = staleBoxes(kept.map, await sourcesOf($, root, savedPaths(kept.map)), kept.prints)
+    const next = Object.keys(stale).length > 0 ? stale : undefined
+    if (JSON.stringify([map, next]) === JSON.stringify([view.map, view.stale])) return view
+
+    return await update($, viewAtom, ({ stale: _, ...now }) => (now.map?.id === map.id && !now.plan ? { ...now, map, ...(next ? { stale: next } : {}) } : now))
+  } catch (error) {
+    $.ui.log(`the map could not be checked again: ${String(error)}`, { to: 'debug' })
+
+    return view
+  }
+}
+
+/** Opens a saved map, marked against the code of today. */
+async function openSaved($: EngineInterface, number: number): Promise<string> {
+  const maps = topMaps(await savedMaps($, await rootOf($)))
+  const kept = maps[number - 1]
+  if (!kept) return maps.length === 0 ? listText([], 0) : `There is no map ${number}. /map list names them.`
+  await update($, viewAtom, () => ({ map: kept.map }))
+  await update($, touchesAtom, () => [])
+  const view = await lookAgain($)
+  await openPane($, view, true)
+  const words = staleWords(view.stale)
+
+  return `Map: ${kept.map.title}${words === '' ? '' : `. ${words.replace(/^1 box/, '1 box is').replace(/boxes/, 'boxes are')}, press r to update it.`}`
 }
 
 const failed = (errors: string[]): ToolCallResult => ({
@@ -156,11 +193,19 @@ const failed = (errors: string[]): ToolCallResult => ({
 async function drawMap($: EngineInterface, raw: RawMap & RawReview): Promise<ToolCallResult> {
   if (Array.isArray(raw.changes) && raw.changes.length > 0) return drawReview($, raw)
   const root = await rootOf($)
-  const old = (await read($, viewAtom)).map
-  const parsed = parseMap(raw, `map-${await $.clock.now()}`)
+  const before = await read($, viewAtom)
+  const old = before.map
+  const now = await $.clock.now()
+  const parsed = parseMap(raw, `map-${now}`)
   if ('errors' in parsed) return failed(parsed.errors)
-  const map = await checked($, root, inOldOrder(inRepo(parsed.map, root), old))
+  const drafted = inOldOrder(inRepo(parsed.map, root), old)
+  // Drawn again after a change, it takes the place of its older self.
+  const isSame = old !== undefined && !before.plan && !before.review && drafted.boxes.some(box => old.boxes.some(one => one.id === box.id))
+  const named: WayMap = isSame ? { ...drafted, id: old.id } : drafted
+  const sources = await sourcesOf($, root, savedPaths(named))
+  const { map, prints } = staleBoxes(checkMap(named, sources), sources, {})
   const view = await update($, viewAtom, () => ({ map }))
+  await saveMap($, { id: map.id, root, at: now, map, prints })
   await update($, touchesAtom, () => [])
   const isPlaced = await openPane($, view, false)
   if (!isPlaced) $.ui.toast('The map is ready. Type /map to see it.')
@@ -475,6 +520,18 @@ function actsFor($: EngineInterface): Acts {
   },
   open: () => openFile($),
   approve: () => approve($),
+  refresh: async () => {
+    const { map, stale = {} } = await read($, viewAtom)
+    if (!map) return
+    const named = (kind: Stale) => map.boxes.filter(box => stale[box.id] === kind).map(box => `${box.label} (${box.files.join(', ')})`)
+    const [old, gone] = [named('outdated'), named('gone')]
+    await say(
+      $,
+      `The code changed since the map "${map.title}" was drawn.${old.length > 0 ? ` Changed: ${old.join('; ')}.` : ''}${gone.length > 0 ? ` No longer there: ${gone.join('; ')}.` : ''} ` +
+        'Read these again, then draw the whole map again with mcp__wayfence__draw_map. Keep the ids of the boxes that stay.',
+      'Pressed update on the map',
+    )
+  },
   copy: async () => $.ui.toast((await copyReview($)).startsWith('Copied') ? 'Copied as Markdown.' : 'This terminal has no clipboard. /map pr copy prints the text.'),
   post: async () => {
     $.ui.toast(await postReview($))
@@ -532,7 +589,7 @@ export const register: Register = (on, options) => {
     await dropBlock($).catch(error => $.ui.log(`the block's variables could not be cleared: ${String(error)}`, { to: 'debug' }))
     await $.tool.register(DRAW_MAP)
     await $.tool.register(PROPOSE_PLAN)
-    await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question] | pr | pr copy | pr post | pr <number>')
+    await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question] | list | open <number> | pr | pr copy | pr post | pr <number>')
     await registerCommand($, 'fence', 'Ask for a plan as a map, or manage the fence', '<task> | status | off | on | done')
     const record = await readRecord($, await rootOf($))
     await showFence($)
@@ -545,11 +602,14 @@ export const register: Register = (on, options) => {
     const question = e.args.trim()
     if (question === '') {
       const view = await read($, viewAtom)
-      if (!view.map) return { text: 'No map yet. Try /map how does login work' }
-      await openPane($, view, true)
+      if (!view.map) return { text: await openSaved($, 1), isTextDisplayOnly: true }
+      await openPane($, await lookAgain($), true)
 
       return { text: `Map: ${view.map.title}`, isTextDisplayOnly: true }
     }
+    if (question === 'list') return { text: listText(topMaps(await savedMaps($, await rootOf($))), await $.clock.now()), isTextDisplayOnly: true }
+    const [, which] = /^open (\d{1,3})$/.exec(question) ?? []
+    if (which !== undefined) return { text: await openSaved($, Number(which)), isTextDisplayOnly: true }
     if (question === 'pr copy') return { text: await copyReview($), isTextDisplayOnly: true }
     if (question === 'pr post') return { text: await postReview($), isTextDisplayOnly: true }
     const [, number] = /^pr #?(\d{1,9})$/.exec(question) ?? []
@@ -682,6 +742,7 @@ export const register: Register = (on, options) => {
     const done = await next(e)
     if (e.agentId !== undefined) return done
     await drawTouches($, atRest)
+    await lookAgain($)
     await guardTurn($, notesFor($))
     await showFence($)
 

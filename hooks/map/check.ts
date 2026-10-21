@@ -100,6 +100,13 @@ const linesWith = (lines: readonly string[], symbol: string): number[] => {
   return lines.flatMap((line, i) => (word.test(line) ? [i + 1] : []))
 }
 
+/** Every line a symbol stands on: by its full name, or else by the last part of it. */
+export const placesOf = (symbol: string, lines: readonly string[]): number[] => {
+  const whole = linesWith(lines, symbol)
+
+  return whole.length > 0 ? whole : linesWith(lines, bareSymbol(symbol))
+}
+
 const DEFINES =
   /\b(function|class|interface|type|enum|struct|trait|impl|def|fn|func|fun|const|let|var|val|module|object|record|macro|create\s+table)\b/i
 
@@ -113,8 +120,7 @@ export const checkRef = (ref: Ref, source: string | undefined): { ref: Ref; stat
   if (source === undefined) return { ref, status: 'guess' }
   if (ref.symbol === undefined) return { ref: { path: ref.path }, status: 'checked' }
   const lines = source.split('\n')
-  const whole = linesWith(lines, ref.symbol)
-  const at = whole.length > 0 ? whole : linesWith(lines, bareSymbol(ref.symbol))
+  const at = placesOf(ref.symbol, lines)
   if (at.length === 0) return { ref, status: 'guess' }
   const given = ref.line
   const closest = (list: number[]) =>

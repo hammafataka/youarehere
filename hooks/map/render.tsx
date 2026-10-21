@@ -1,6 +1,7 @@
 import type { Elements } from 'claude-code'
 
 import type { Box, Change, Step, Touch, View, WayMap } from '../../types'
+import { staleWords } from './saved'
 import { layoutMap, whereOf, type Layout, type Placed } from './layout'
 import { layoutSteps, wrapped, type Sequence } from './sequence'
 import { cells, cut, pad } from './width'
@@ -20,6 +21,7 @@ export type Acts = {
   approve: () => Promise<unknown>
   copy: () => Promise<unknown>
   post: () => Promise<unknown>
+  refresh: () => Promise<unknown>
 }
 
 export type Scene = {
@@ -137,10 +139,11 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       </Text>
       <Row flexDirection="row" flexShrink={0}>
         {review && <Text dimColor>{`${review.pull ? `#${review.pull.number} · ` : ''}${review.files.length} files against ${review.base}`}</Text>}
+        {staleWords(view.stale) !== '' && <Text color={ORANGE}>{staleWords(view.stale)}</Text>}
         {stateWord !== '' && <Text color={plan?.state === 'draft' ? ORANGE : undefined}>{stateWord}</Text>}
         {scene.fence === undefined && plan?.state === 'approved' && <Text dimColor> · fence off</Text>}
         {scene.fence !== undefined && (
-          <Text color={BLUE}>{`${stateWord === '' && !review ? '' : ' · '}fence on${scene.fence === plan?.name ? '' : ` (${scene.fence})`}`}</Text>
+          <Text color={BLUE}>{`${stateWord === '' && !review && !view.stale ? '' : ' · '}fence on${scene.fence === plan?.name ? '' : ` (${scene.fence})`}`}</Text>
         )}
       </Row>
     </Row>
@@ -161,16 +164,17 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const card = (one: Placed, lines: readonly string[]) => {
     const change = changeOf(view, one.box.id)
     const now = doing.get(one.box.id)
+    const stale = view.stale?.[one.box.id]
     const last = [...(lines[one.y + one.rows.length + 1] ?? '')]
     const ports = last.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    const rows = boxRows(one, { top: wordFor(view, change), bottom: now ?? '' }, isGuess(view, one.box), ports)
+    const rows = boxRows(one, { top: wordFor(view, change), bottom: now ?? stale ?? '' }, isGuess(view, one.box), ports)
 
     return (
       <Row position="absolute" top={one.y} left={one.x - 1} width={one.width + 1} height={rows.length}>
         <Button key={boxKey(one.box.id)} plain label={one.box.label} {...ready(one.box.id)} onPress={() => acts.select(one.box.id)}>
           <Row flexDirection="column">
             {rows.map(row => (
-              <Text color={colourOf(change?.kind, now)} bold={selected?.id === one.box.id} wrap="truncate-end">
+              <Text color={colourOf(change?.kind, now) ?? (stale ? ORANGE : undefined)} bold={selected?.id === one.box.id} wrap="truncate-end">
                 {row}
               </Text>
             ))}
@@ -196,7 +200,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
 
         return (
           <Button key={boxKey(box.id)} plain {...ready(box.id)} onPress={() => acts.select(box.id)}>
-            {cut(plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : '')}
+            {cut(plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : view.stale?.[box.id] ? ` ${view.stale[box.id]}` : '')}
           </Button>
         )
       })}
@@ -232,6 +236,11 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           {` > ${detail(map, selected, change, view)}`}
         </Text>
       )}
+      {selected && view.stale?.[selected.id] && (
+        <Text color={ORANGE}>
+          {view.stale[selected.id] === 'gone' ? 'Its place in the code is gone.' : 'Its code changed since this map was drawn.'}
+        </Text>
+      )}
       {change && <Text dimColor>{change.files.join(', ')}</Text>}
       {view.mode === 'say' && selected ? (
         <Row flexDirection="row">
@@ -249,6 +258,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
           <Button key="why" plain hotkey="w" onPress={() => acts.why()}>why</Button>
           <Button key="open" plain hotkey="o" onPress={() => acts.open()}>open</Button>
+          {view.stale && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>update the map</Button>}
           {review && !review.pull && <Button key="copy" plain hotkey="c" onPress={() => acts.copy()}>copy as text</Button>}
           {review && !review.pull && <Button key="post" plain hotkey="p" onPress={() => acts.post()}>put in pull request</Button>}
           {plan?.state === 'draft' && (
