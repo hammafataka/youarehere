@@ -26,6 +26,10 @@ Claude reads the code and draws boxes and arrows. Wayfence looks up every place 
 
 Wayfence keeps the last 12 maps of each folder on your computer, not in the repo. When the code a box stands on has changed since, the box says `outdated`, and `gone` when its place no longer exists. Code that only moved is not marked. Press `r` to have Claude update the map.
 
+**Look inside a box.** Press `z`
+
+Claude draws a map of that part alone, and `b` takes you back up. The top line shows where you are: `Shop > Payments > charge()`. A part you have seen before opens at once.
+
 **Show what a branch changes.** `/map pr`
 
 One map of the branch for whoever reviews it. Git says which files changed, and Claude groups them: a box is a part of the system, so 70 files still make a small map. Tests, renames and lockfiles go below it, and a file that Claude left out is named as "Not on the map".
@@ -60,6 +64,7 @@ Press Ctrl+X then Tab to move the keyboard into the map:
 | `e` | Tell Claude what to change about this box |
 | `o` | Open the file at that line |
 | `a` | Approve the plan |
+| `z`, `b` | Go inside a box, go back up |
 | `r` | On an outdated map: have Claude update it |
 | `c`, `p` | On the map of a branch: copy it, put it in the pull request |
 | Esc | Back to the prompt |

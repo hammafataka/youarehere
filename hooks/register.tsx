@@ -11,7 +11,7 @@ import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from '
 import { openingFor } from './map/editor'
 import { atRest, namedIn, withTouch } from './map/touch'
 import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, type Acts } from './map/render'
-import { listText, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
+import { listText, partOf, placeIn, readPlace, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
 import { layoutSteps } from './map/sequence'
 import { approved, inRepo, parsePlan, recordOf, type RawPlan } from './plan/approve'
 import { cut } from './map/width'
@@ -186,11 +186,14 @@ async function openSaved($: EngineInterface, number: number): Promise<string> {
   return `Map: ${kept.map.title}${words === '' ? '' : `. ${words.replace(/^1 box/, '1 box is').replace(/boxes/, 'boxes are')}, press r to update it.`}`
 }
 
+const labelOf = (maps: readonly WayMap[], place: { map: string; box: string }) =>
+  maps.find(map => map.id === place.map)?.boxes.find(box => box.id === place.box)?.label ?? place.box
+
 const failed = (errors: string[]): ToolCallResult => ({
   deny: `Not drawn. Fix these and call again: ${errors.join('; ')}`,
 })
 
-async function drawMap($: EngineInterface, raw: RawMap & RawReview): Promise<ToolCallResult> {
+async function drawMap($: EngineInterface, raw: RawMap & RawReview & { inside?: unknown }): Promise<ToolCallResult> {
   if (Array.isArray(raw.changes) && raw.changes.length > 0) return drawReview($, raw)
   const root = await rootOf($)
   const before = await read($, viewAtom)
@@ -198,14 +201,26 @@ async function drawMap($: EngineInterface, raw: RawMap & RawReview): Promise<Too
   const now = await $.clock.now()
   const parsed = parseMap(raw, `map-${now}`)
   if ('errors' in parsed) return failed(parsed.errors)
+  const trail = before.plan || before.review ? undefined : before.trail
+  const last = trail?.at(-1)
+  const place = readPlace(raw.inside, [...(trail ?? []).map(step => step.map), ...(old ? [old] : []), ...(await savedMaps($, root)).map(one => one.map)])
+  const isHere = place !== undefined && last !== undefined && place.map === last.map.id && place.box === last.box
   const drafted = inOldOrder(inRepo(parsed.map, root), old)
   // Drawn again after a change, it takes the place of its older self.
-  const isSame = old !== undefined && !before.plan && !before.review && drafted.boxes.some(box => old.boxes.some(one => one.id === box.id))
+  const isSame =
+    old !== undefined && !before.plan && !before.review && (place === undefined || isHere) &&
+    drafted.boxes.some(box => old.boxes.some(one => one.id === box.id))
+  const parent = place ?? (isSame && last ? { map: last.map.id, box: last.box } : undefined)
   const named: WayMap = isSame ? { ...drafted, id: old.id } : drafted
   const sources = await sourcesOf($, root, savedPaths(named))
   const { map, prints } = staleBoxes(checkMap(named, sources), sources, {})
-  const view = await update($, viewAtom, () => ({ map }))
-  await saveMap($, { id: map.id, root, at: now, map, prints })
+  await saveMap($, { id: map.id, root, at: now, map, prints, ...(parent ? { parent } : {}) })
+  if (place && !isHere) {
+    $.ui.toast(`The inside of ${labelOf([...(old ? [old] : []), ...(await savedMaps($, root)).map(one => one.map)], place)} is ready: press z on it.`)
+
+    return { result: `${summary(map)}. The person has gone back up, and opens it from there.` }
+  }
+  const view = await update($, viewAtom, () => ({ map, ...(parent && trail ? { trail } : {}) }))
   await update($, touchesAtom, () => [])
   const isPlaced = await openPane($, view, false)
   if (!isPlaced) $.ui.toast('The map is ready. Type /map to see it.')
@@ -482,8 +497,10 @@ const REVIEW_WORDS = ({ base, from, head, files }: Branch) =>
 const PLAN_WORDS = (task: string) =>
   `${task}\n\nDo not edit anything yet. Read the code, then propose a plan with the Wayfence tool mcp__wayfence__propose_plan (find it with ToolSearch), and wait until I approve it.`
 
+const chosen = (view: View) => view.map?.boxes.find(one => one.id === view.selected) ?? view.map?.boxes[0]
+
 const about = (view: View, root: string): string => {
-  const box = view.map?.boxes.find(one => one.id === view.selected) ?? view.map?.boxes[0]
+  const box = chosen(view)
   if (!box) return ''
   if (view.review?.pull) return `About ${filesOf(box, view).join(', ') || 'a box with no files'}, on a map of pull request #${view.review.pull.number}`
   const files = box.files.length > 0 ? ` (${box.files.join(', ')})` : ''
@@ -531,6 +548,38 @@ function actsFor($: EngineInterface): Acts {
         'Read these again, then draw the whole map again with mcp__wayfence__draw_map. Keep the ids of the boxes that stay.',
       'Pressed update on the map',
     )
+  },
+  zoom: async () => {
+    const view = await read($, viewAtom)
+    const box = chosen(view)
+    if (!view.map || !box || view.plan || view.review) return
+    const trail = [...(view.trail ?? []), { map: view.map, box: box.id }]
+    const part = partOf(await savedMaps($, await rootOf($)), view.map.id, box.id)
+    await update($, touchesAtom, () => [])
+    if (part) {
+      await update($, viewAtom, () => ({ map: part.map, trail }))
+      await openPane($, await lookAgain($), true)
+
+      return
+    }
+    await update($, viewAtom, () => ({ trail, waiting: box.label }))
+    await say(
+      $,
+      `Go inside the box "${box.label}"${box.files.length > 0 ? ` (${box.files.join(', ')})` : ''} of the Wayfence map "${view.map.title}". ` +
+        `Read that code, then draw a map of this part alone with mcp__wayfence__draw_map (find it with ToolSearch), with inside "${placeIn(view.map.id, box.id)}". ` +
+        'Three to eight boxes for what happens within it; what lies around it gets two at most. After it, one or two sentences are enough.',
+      'Pressed go inside on a box of the map',
+    )
+  },
+  back: async () => {
+    const { trail = [] } = await read($, viewAtom)
+    const last = trail.at(-1)
+    if (!last) return
+    const rest = trail.slice(0, -1)
+    await update($, touchesAtom, () => [])
+    await update($, viewAtom, () => ({ map: last.map, selected: last.box, ...(rest.length > 0 ? { trail: rest } : {}) }))
+    await openPane($, await lookAgain($), true)
+    await $.ui.focus({ requestId: PANE, key: boxKey(last.box) })
   },
   copy: async () => $.ui.toast((await copyReview($)).startsWith('Copied') ? 'Copied as Markdown.' : 'This terminal has no clipboard. /map pr copy prints the text.'),
   post: async () => {

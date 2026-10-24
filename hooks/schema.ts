@@ -72,6 +72,7 @@ export const DRAW_MAP = {
           required: ['label', 'files'],
         },
       },
+      inside: { type: 'string', description: 'Only when the person went inside a box: the place they were given, exact' },
       steps: {
         type: 'array',
         description: 'Only for a sequence diagram: the messages in time order, between at most 5 boxes, in short words',

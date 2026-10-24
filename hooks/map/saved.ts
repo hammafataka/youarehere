@@ -174,6 +174,15 @@ const ageOf = (from: number, now: number): string => {
   return days < 1 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
 }
 
+/** The map of the inside of a box, if one was drawn. */
+export const partOf = (list: readonly SavedMap[], map: string, box: string): SavedMap | undefined =>
+  list.find(one => one.parent?.map === map && one.parent.box === box)
+
+/** How a place to be inside of is written for Claude, and read back. It counts only where that box really is. */
+export const placeIn = (map: string, box: string) => `${map}:${box}`
+export const readPlace = (inside: unknown, maps: readonly WayMap[]): SavedMap['parent'] =>
+  maps.flatMap(map => map.boxes.map(box => ({ map: map.id, box: box.id }))).find(place => placeIn(place.map, place.box) === inside)
+
 /** Maps that are not a part of another one, the newest first: `/map open 1` is the first line. */
 export const topMaps = (list: readonly SavedMap[]): SavedMap[] => list.filter(one => one.parent === undefined)
 

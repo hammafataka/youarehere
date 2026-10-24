@@ -95,6 +95,8 @@ export type View = {
   stale?: Record<string, Stale>
   selected?: string
   mode?: 'say'
+  /** The maps above this one, the top first, each with the box that was gone into. */
+  trail?: { map: WayMap; box: string }[]
   /** What Claude was asked for, until a map arrives. */
   waiting?: string
   /** The change the person asked for in this draft, until Claude offers the plan again. */

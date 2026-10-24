@@ -22,6 +22,16 @@ export type Acts = {
   copy: () => Promise<unknown>
   post: () => Promise<unknown>
   refresh: () => Promise<unknown>
+  zoom: () => Promise<unknown>
+  back: () => Promise<unknown>
+}
+
+/** Where the person is: the map at the top, then each box they went into. */
+export const wayTo = ({ map, trail = [] }: Pick<View, 'map' | 'trail'>): string => {
+  const [top] = trail
+  if (!top) return map?.title ?? ''
+
+  return [top.map.title, ...trail.map(step => step.map.boxes.find(box => box.id === step.box)?.label ?? step.box)].join(' > ')
 }
 
 export type Scene = {
@@ -135,7 +145,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const header = (
     <Row flexDirection="row" justifyContent="space-between" width={columns}>
       <Text bold wrap="truncate-end">
-        {plan ? `plan: ${plan.name}` : review ? `changes: ${map?.title}` : map ? `map: ${map.title}` : 'Wayfence'}
+        {plan ? `plan: ${plan.name}` : review ? `changes: ${map?.title}` : map || view.trail ? `map: ${wayTo(view)}` : 'Wayfence'}
       </Text>
       <Row flexDirection="row" flexShrink={0}>
         {review && <Text dimColor>{`${review.pull ? `#${review.pull.number} · ` : ''}${review.files.length} files against ${review.base}`}</Text>}
@@ -153,6 +163,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       <Row flexDirection="column">
         {header}
         <Text dimColor>{view.waiting ? `Claude is working on: ${view.waiting}` : 'No map yet. Try /map how does login work'}</Text>
+        {view.trail && <Row flexDirection="row"><Button key="back" plain hotkey="b" autoFocus onPress={() => acts.back()}>back up</Button></Row>}
       </Row>
     )
 
@@ -258,6 +269,8 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
           <Button key="why" plain hotkey="w" onPress={() => acts.why()}>why</Button>
           <Button key="open" plain hotkey="o" onPress={() => acts.open()}>open</Button>
+          {!plan && !review && <Button key="zoom" plain hotkey="z" onPress={() => acts.zoom()}>go inside</Button>}
+          {view.trail && <Button key="back" plain hotkey="b" onPress={() => acts.back()}>back up</Button>}
           {view.stale && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>update the map</Button>}
           {review && !review.pull && <Button key="copy" plain hotkey="c" onPress={() => acts.copy()}>copy as text</Button>}
           {review && !review.pull && <Button key="post" plain hotkey="p" onPress={() => acts.post()}>put in pull request</Button>}
