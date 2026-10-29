@@ -97,7 +97,8 @@ export const staleBoxes = (
     const source = path === undefined ? undefined : sources.get(path)
     const was = prints[box.id]
     if (!box.ref || symbol === undefined || given === undefined || source === undefined || was === undefined || standsOn(box, sources) === was) return box
-    const line = placesOf(symbol, source.split('\n'))
+    const line = placesOf(symbol, box.ref.path, source)
+      .map(place => place.line)
       .sort((a, b) => Math.abs(a - given) - Math.abs(b - given))
       .slice(0, MOST_PLACES)
       .find(at => printOf(codeAt(source, at)) === was)
