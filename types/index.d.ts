@@ -69,6 +69,13 @@ export type Plan = {
   state: 'draft' | 'approved' | 'done'
 }
 
+/** A map drawn step by step: what was said at each, and how much of the map was there after it. */
+export type Board = {
+  steps: { words: string; boxes: number; arrows: number }[]
+  /** The step the person went back to; without it the last one. */
+  at?: number
+}
+
 /** How a box of an older map stands to the code of today. */
 export type Stale = 'outdated' | 'gone'
 
@@ -81,6 +88,7 @@ export type SavedMap = {
   map: WayMap
   /** What each box stood on when it was drawn. */
   prints: Record<string, string>
+  board?: Board
   /** The box of another map that this one looks inside. */
   parent?: { map: string; box: string }
 }
@@ -91,12 +99,13 @@ export type View = {
   plan?: Plan
   /** Set on a map of what a branch changes. */
   review?: Review
+  board?: Board
   /** Boxes whose code changed since the map was drawn. */
   stale?: Record<string, Stale>
   selected?: string
   mode?: 'say'
   /** The maps above this one, the top first, each with the box that was gone into. */
-  trail?: { map: WayMap; box: string }[]
+  trail?: { map: WayMap; box: string; board?: Board }[]
   /** What Claude was asked for, until a map arrives. */
   waiting?: string
   /** The change the person asked for in this draft, until Claude offers the plan again. */

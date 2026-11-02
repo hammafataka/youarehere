@@ -72,6 +72,7 @@ export const DRAW_MAP = {
           required: ['label', 'files'],
         },
       },
+      say: { type: 'string', description: 'Only for a whiteboard: one or two sentences for this step. Then boxes and arrows hold only what the step adds.' },
       inside: { type: 'string', description: 'Only when the person went inside a box: the place they were given, exact' },
       steps: {
         type: 'array',

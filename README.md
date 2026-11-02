@@ -24,6 +24,10 @@ Claude reads the code and draws boxes and arrows. Wayfence looks up every place 
 
 In JavaScript, TypeScript, Python, Java, Go, Rust, C, C++ and PHP it reads the code's structure: a word in a comment or a sentence does not count, nor does a method of the same name in another class. In other languages it looks for the name.
 
+**Have it explained step by step.** `/map board how does login work`
+
+Claude explains in short steps, and the map grows with each one. `n` and `p` walk through the steps afterwards, each with its sentence.
+
 **Come back to a map.** `/map`, `/map list`, `/map open 2`
 
 Wayfence keeps the last 12 maps of each folder on your computer, not in the repo. When the code a box stands on has changed since, the box says `outdated`, and `gone` when its place no longer exists. Code that only moved is not marked. Press `r` to have Claude update the map.
@@ -45,6 +49,7 @@ The same map, with each box that will change marked `change` or `new` and its ex
 | Command | What it does |
 | --- | --- |
 | `/map [question]` | Draw a map, or reopen the last one |
+| `/map board <question>` | Explain it step by step |
 | `/map list`, `/map open 2` | The maps kept for this folder |
 | `/map pr` | Map what this branch changes |
 | `/map pr copy`, `/map pr post` | Copy that map as text, or put it in the pull request |
@@ -66,6 +71,7 @@ Press Ctrl+X then Tab to move the keyboard into the map:
 | `e` | Tell Claude what to change about this box |
 | `o` | Open the file at that line |
 | `a` | Approve the plan |
+| `n`, `p` | On a board: next step, previous step |
 | `z`, `b` | Go inside a box, go back up |
 | `r` | On an outdated map: have Claude update it |
 | `c`, `p` | On the map of a branch: copy it, put it in the pull request |

@@ -134,12 +134,14 @@ const giveTracks = (groups: readonly Group[]) => {
 
 /**
  * The map laid out top to bottom in at most `columns`. `undefined` means it
- * does not fit, and the caller shows the list.
+ * does not fit, and the caller shows the list. Everything gets its place; only
+ * the first `shown` of each are drawn, so what is there does not move as more comes.
  */
 export const layoutMap = (
   map: WayMap,
   columns: number,
   foot: (box: Box, max: number) => string = whereOf,
+  shown: { boxes: number; arrows: number } = { boxes: Infinity, arrows: Infinity },
 ): Layout | undefined => {
   // dagre picks the ranks and the order in each. The columns are ours, so that
   // a rank can use the whole width, and so are the rows between the ranks.
@@ -273,7 +275,10 @@ export const layoutMap = (
   // Each group is inked on its own, so that a crossing is not taken for a join.
   const inks = new Map<string, Map<number, { bits: number; isSolid: boolean }>>()
   const heads = new Map<number, string>()
+  const drawnBoxes = new Set(map.boxes.slice(0, shown.boxes).map(box => box.id))
+  const drawnArrows = new Set(map.arrows.slice(0, shown.arrows))
   for (const path of paths) {
+    if (!drawnArrows.has(path.arrow)) continue
     const isSolid = path.arrow.status === 'checked'
     for (let k = 0; k < path.stops.length - 1; k++) {
       const rank = path.top + k
@@ -322,7 +327,7 @@ export const layoutMap = (
 
   const boxes = ranks.flatMap((rank, r) =>
     rank.flatMap(({ at, half, box }) =>
-      box ? [{ box: box.box, rows: box.rows, x: at - half, y: tops[r]!, width: 2 * half + 1 }] : [],
+      box && drawnBoxes.has(box.box.id) ? [{ box: box.box, rows: box.rows, x: at - half, y: tops[r]!, width: 2 * half + 1 }] : [],
     ),
   )
 

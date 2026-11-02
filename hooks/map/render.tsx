@@ -1,6 +1,7 @@
 import type { Elements } from 'claude-code'
 
-import type { Box, Change, Step, Touch, View, WayMap } from '../../types'
+import type { Board, Box, Change, Step, Touch, View, WayMap } from '../../types'
+import { cameWith, mapAt, shownOf, stepOf } from './board'
 import { staleWords } from './saved'
 import { layoutMap, whereOf, type Layout, type Placed } from './layout'
 import { layoutSteps, wrapped, type Sequence } from './sequence'
@@ -24,6 +25,7 @@ export type Acts = {
   refresh: () => Promise<unknown>
   zoom: () => Promise<unknown>
   back: () => Promise<unknown>
+  walk: (by: number) => Promise<unknown>
 }
 
 /** Where the person is: the map at the top, then each box they went into. */
@@ -81,11 +83,11 @@ export const activity = (view: View, touches: readonly Touch[]): Map<string, Tou
 }
 
 export const layoutFor = (view: View, columns: number): Layout | undefined =>
-  view.map && !view.map.steps ? layoutMap(view.map, columns, footFor(view)) : undefined
+  view.map && !view.map.steps ? layoutMap(view.map, columns, footFor(view), shownOf(view)) : undefined
 
 /** The order that Tab and the arrow keys walk the boxes in. */
 export const orderOf = (view: View, columns: number): string[] =>
-  (layoutFor(view, columns)?.boxes.map(one => one.box) ?? view.map?.boxes ?? []).map(box => box.id)
+  (layoutFor(view, columns)?.boxes.map(one => one.box) ?? mapAt(view)?.boxes ?? []).map(box => box.id)
 
 const edge = (width: number, left: string, right: string, line: string, word: string, ports: readonly number[]) => {
   const row = Array.from({ length: width - 2 }, (_, i) => (ports.includes(i + 1) ? '┬' : line))
@@ -120,14 +122,23 @@ export const plainRow = (map: WayMap, box: Box, marks: Marks): string => {
   ].join(' ')
 }
 
+/** What was said at the step on screen. */
+const boardLine = (board: Board): string => {
+  const at = stepOf(board)
+
+  return at < 0 ? '' : `Step ${at + 1} of ${board.steps.length}: ${board.steps[at]!.words}`
+}
+
 export const plainText = (view: View): string[] => {
-  if (!view.map) return ['No map yet.']
-  const name = (id: string) => view.map!.boxes.find(b => b.id === id)?.label ?? id
+  const map = mapAt(view)
+  if (!map) return ['No map yet.']
+  const name = (id: string) => map.boxes.find(b => b.id === id)?.label ?? id
 
   return [
-    view.map.title,
-    ...view.map.boxes.map(box => plainRow(view.map!, box, view)),
-    ...(view.map.steps ?? []).map((s, i) => `${i + 1}. ${name(s.from)} → ${name(s.to)}: ${s.label}`),
+    map.title,
+    ...map.boxes.map(box => plainRow(map, box, view)),
+    ...(view.board ? [boardLine(view.board)] : []),
+    ...(map.steps ?? []).map((s, i) => `${i + 1}. ${name(s.from)} → ${name(s.to)}: ${s.label}`),
   ]
 }
 
@@ -137,7 +148,8 @@ const colourOf = (kind: Change['kind'] | undefined, doing: Touch['kind'] | undef
 export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => {
   const { Box: Row, Text, Button, Input } = ui
   const { view, touches, columns } = scene
-  const { map, plan, review } = view
+  const { plan, review, board } = view
+  const map = mapAt(view)
   const doing = activity(view, touches)
 
   const stateWord =
@@ -172,20 +184,23 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const sequence = scene.isTerminal ? layoutSteps(map, columns) : undefined
   const ready = (id: string) => (view.mode === undefined && selected?.id === id ? ({ autoFocus: true } as const) : {})
 
+  /** The step a box came with, from 0. The one on screen is blue. */
+  const stepWith = (id: string) => (board ? cameWith(board, map.boxes.findIndex(box => box.id === id)) : -1)
   const card = (one: Placed, lines: readonly string[]) => {
     const change = changeOf(view, one.box.id)
+    const step = stepWith(one.box.id)
     const now = doing.get(one.box.id)
     const stale = view.stale?.[one.box.id]
     const last = [...(lines[one.y + one.rows.length + 1] ?? '')]
     const ports = last.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    const rows = boxRows(one, { top: wordFor(view, change), bottom: now ?? stale ?? '' }, isGuess(view, one.box), ports)
+    const rows = boxRows(one, { top: step >= 0 ? `step ${step + 1}` : wordFor(view, change), bottom: now ?? stale ?? '' }, isGuess(view, one.box), ports)
 
     return (
       <Row position="absolute" top={one.y} left={one.x - 1} width={one.width + 1} height={rows.length}>
         <Button key={boxKey(one.box.id)} plain label={one.box.label} {...ready(one.box.id)} onPress={() => acts.select(one.box.id)}>
           <Row flexDirection="column">
             {rows.map(row => (
-              <Text color={colourOf(change?.kind, now) ?? (stale ? ORANGE : undefined)} bold={selected?.id === one.box.id} wrap="truncate-end">
+              <Text color={colourOf(change?.kind, now) ?? (stale ? ORANGE : board && step === stepOf(board) ? BLUE : undefined)} bold={selected?.id === one.box.id} wrap="truncate-end">
                 {row}
               </Text>
             ))}
@@ -231,6 +246,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       <Row overflowY="scroll" paddingRight={drawn || sequence ? 0 : 1}>
         {sequence ? canvas(sequence) : drawn ? canvas(drawn) : list()}
       </Row>
+      {board && board.steps.length > 0 && <Text>{boardLine(board)}</Text>}
       {stray && <Text dimColor>{`Also ${stray.kind === 'done' ? 'touched' : stray.kind}: ${stray.path}`}</Text>}
       {review?.pull?.isUnread && (
         <Text color={ORANGE}>{`Nothing is checked: the commit of this map is not here. Run git fetch origin pull/${review.pull.number}/head`}</Text>
@@ -269,6 +285,8 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
           <Button key="why" plain hotkey="w" onPress={() => acts.why()}>why</Button>
           <Button key="open" plain hotkey="o" onPress={() => acts.open()}>open</Button>
+          {board && stepOf(board) < board.steps.length - 1 && <Button key="next" plain hotkey="n" onPress={() => acts.walk(1)}>next step</Button>}
+          {board && stepOf(board) > 0 && <Button key="previous" plain hotkey="p" onPress={() => acts.walk(-1)}>previous step</Button>}
           {!plan && !review && <Button key="zoom" plain hotkey="z" onPress={() => acts.zoom()}>go inside</Button>}
           {view.trail && <Button key="back" plain hotkey="b" onPress={() => acts.back()}>back up</Button>}
           {view.stale && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>update the map</Button>}
@@ -291,6 +309,7 @@ export const stepLine = (map: WayMap, step: Step, i: number): string => {
 
 /** Rows the words about a box need at most, so the pane opens tall enough. */
 export const footerRows = (view: View, columns: number): number =>
+  Math.max(0, ...(view.board?.steps ?? []).map((_, at) => wrapped(boardLine({ ...view.board!, at }), columns).length)) +
   Math.max(
     2,
     ...(view.map?.boxes ?? []).map(box => {

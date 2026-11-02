@@ -1,0 +1,125 @@
+import { describe, expect, test, type Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { withStep } from '../hooks/map/board'
+import { layoutMap } from '../hooks/map/layout'
+import type { SavedMap, WayMap } from '../types'
+
+const ROOT = '/w/repo'
+const FILE = 'export function route() {}\nexport function login() {}\nexport function sign() {}\nexport function find() {}\n'
+
+const world = (on: On) => {
+  const w = { store: new Map<string, unknown>(), said: [] as string[] }
+  let now = 0
+  on('clock.now', () => ({ value: ++now }))
+  on('store.get', (_, e) => ({ value: w.store.get(e.key), version: w.store.has(e.key) ? 1 : 0 }))
+  on('store.set', (_, e) => { w.store.set(e.key, e.value); return { value: { isSet: true, version: 1 }, version: 1 } as never })
+  on('session.root', () => ({ value: ROOT }))
+  on('ui.status', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('ui.focus', { plugin: '*' } as never, () => ({}) as never)
+  on('prompt.submit', (_, e) => { w.said.push(e.text); return { text: e.text } as never })
+  on('fs.exists', () => ({ value: true }))
+  on('fs.read', () => ({ value: FILE }))
+  on('fs.stat', (_, e) => ({ value: { kind: e.path.endsWith('.ts') ? 'file' : 'dir', size: 1, mtimeMs: 1, isLink: false, realPath: e.path } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+
+  return w
+}
+const box = (id: string) => ({ id, label: id.toUpperCase(), ref: { path: 'a.ts', symbol: id } })
+const step = async ($: Engine, say: string, ids: string[], arrows: { from: string; to: string }[] = []) =>
+  $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'Login', say, boxes: ids.map(box), arrows })
+const mount = ($: Engine) => {
+  const props = { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+
+  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+}
+type Ui = Awaited<ReturnType<typeof mount>>
+const textOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')
+
+const three = async ($: Engine) => {
+  await step($, 'A request comes in.', ['route'])
+  await step($, 'The service checks the password.', ['login', 'find'], [{ from: 'route', to: 'login' }, { from: 'login', to: 'find' }])
+
+  return step($, 'It signs a token.', ['sign'], [{ from: 'login', to: 'sign' }])
+}
+
+describe('a board', () => {
+  test('grows with every step, and each box says which one it came with', async ($, on) => {
+    world(on)
+    const ui = await mount($)
+    expect(String((await step($, 'A request comes in.', ['route'])).result)).toMatch(/Step 1 is on the board/)
+    expect(await textOf(ui)).toMatch(/ROUTE/)
+    expect(await textOf(ui)).not.toMatch(/LOGIN/)
+    await step($, 'The service checks the password.', ['login'], [{ from: 'route', to: 'login' }])
+    expect(await textOf(ui)).toMatch(/─ step 1 ─[^]*─ step 2 ─[^]*Step 2 of 2: The service checks the password\./)
+    await ui.unmount()
+  })
+  test('n and p walk through it, and what is there keeps its place', async ($, on) => {
+    world(on)
+    await three($)
+    const ui = await mount($)
+    const at = async () => (await textOf(ui)).split('\n').findIndex(line => line.includes('ROUTE'))
+    const home = await at()
+    await ui.press({ key: 'previous' })
+    await ui.press({ key: 'previous' })
+    expect(await textOf(ui)).toMatch(/Step 1 of 3: A request comes in\./)
+    expect(await textOf(ui)).not.toMatch(/LOGIN|SIGN/)
+    expect(await at()).toBe(home)
+    expect((await ui.findAll({ key: 'previous' })).length).toBe(0)
+    await ui.press({ key: 'next' })
+    expect(await textOf(ui)).toMatch(/LOGIN[^]*Step 2 of 3/)
+    expect(await textOf(ui)).not.toMatch(/SIGN\b/)
+    // More comes in while they look back: they stay where they are.
+    await step($, 'Done.', [], [])
+    expect(await textOf(ui)).toMatch(/Step 2 of 4/)
+    await ui.press({ key: 'next' })
+    await ui.press({ key: 'next' })
+    expect(await textOf(ui)).toMatch(/SIGN[^]*Step 4 of 4: Done\./)
+    expect((await ui.findAll({ key: 'next' })).length).toBe(0)
+    await ui.unmount()
+  })
+  test('is one saved map, and opens again with its steps', async ($, on) => {
+    const w = world(on)
+    await three($)
+    const maps = w.store.get('maps') as SavedMap[]
+    expect(maps.map(one => [one.map.boxes.length, one.board?.steps.length])).toEqual([[4, 3]])
+    // An ordinary map takes its place on screen, not its steps.
+    await $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'Other', boxes: [{ id: 'x', label: 'X', files: ['a.ts'] }], arrows: [] })
+    const ui = await mount($)
+    expect(await textOf(ui)).not.toMatch(/Step/)
+    await $.command.run({ command: 'map', args: 'open 2' } as never)
+    expect(await textOf(ui)).toMatch(/Step 3 of 3: It signs a token\./)
+    await ui.unmount()
+  })
+  test('a step that joins a box nobody drew is refused, and the board stays as it was', async ($, on) => {
+    world(on)
+    await three($)
+    const refused = await step($, 'Wrong.', [], [{ from: 'route', to: 'nowhere' }])
+    expect(String(refused.deny)).toMatch(/names no box: nowhere/)
+    const ui = await mount($)
+    expect(await textOf(ui)).toMatch(/Step 3 of 3/)
+    await ui.unmount()
+  })
+})
+
+describe('putting a step on top', () => {
+  const old: WayMap = {
+    version: 1, id: 'm', title: 'Login', boxes: [{ id: 'a', label: 'A', files: [], status: 'guess' }, { id: 'b', label: 'B', files: [], status: 'guess' }],
+    arrows: [{ from: 'a', to: 'b', status: 'guess' }],
+  }
+  test('a box sent again keeps its place, and an arrow sent again is not doubled', () => {
+    const next = withStep(old, { title: 'Other', boxes: [{ id: 'c', label: 'C' }, { id: 'a', label: 'A new' }], arrows: [{ from: 'a', to: 'b' }, { from: 'b', to: 'c' }] }) as { title: string; boxes: { label: string }[]; arrows: unknown[] }
+    expect(next.boxes.map(one => one.label)).toEqual(['A new', 'B', 'C'])
+    expect(next.arrows.length).toBe(2)
+    expect(next.title).toBe('Login')
+  })
+  test('a part of a map is drawn where the whole map has it', () => {
+    const whole = layoutMap(old, 80)!
+    const part = layoutMap(old, 80, undefined, { boxes: 1, arrows: 0 })!
+    expect(part.boxes).toEqual(whole.boxes.slice(0, 1))
+    expect(part.lines.join('').trim()).toBe('')
+  })
+})
