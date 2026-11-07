@@ -119,3 +119,34 @@ export const readPlaces = (path: string, source: string, name: string, whole: re
 
   return found.size === 0 && isBroken ? undefined : [...found].sort(([a], [b]) => a - b).map(([, place]) => place)
 }
+
+/** A function in the code, as offsets: where it starts, where its body starts, where it ends. */
+export type Func = { from: number; body: number; to: number }
+
+const FUNCTION = /^(Function(Declaration|Expression|Definition|Decl|Literal)|ArrowFunction|LambdaExpression|Method(Declaration|Decl))$/
+
+/** Every function in a file, the outer ones first. `undefined`: not a language or a file it can judge. */
+export const readFunctions = (path: string, source: string): Func[] | undefined => {
+  const language = languageOf(path)
+  if (language === undefined || source.length > MOST_CHARS) return undefined
+  const found: Func[] = []
+  const stack: { node: string; from: number; to: number; last?: { node: string; from: number }; hasParams: boolean }[] = []
+  treeOf(language, source).iterate({
+    enter: ({ name, from, to }) => {
+      const parent = stack.at(-1)
+      if (parent) {
+        parent.last = { node: name, from }
+        if (name === 'ParamList') parent.hasParams = true
+      }
+      stack.push({ node: name, from, to, hasParams: false })
+    },
+    leave: () => {
+      const { node, from, to, last, hasParams } = stack.pop()!
+      const isBare = node === 'ArrowFunction' || node === 'LambdaExpression'
+      // `{ charge() {} }` is a property with parameters.
+      if (last && (isBare || /^(Block|Body)$/.test(last.node)) && (FUNCTION.test(node) || (node === 'Property' && hasParams))) found.push({ from, body: last.from, to })
+    },
+  })
+
+  return found.sort((a, b) => a.from - b.from || b.to - a.to)
+}

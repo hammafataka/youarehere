@@ -93,6 +93,12 @@ export type SavedMap = {
   parent?: { map: string; box: string }
 }
 
+/** Whether the code of a box ran in a test run, and how often where that was counted. */
+export type Ran = { isRun: boolean; times?: number }
+
+/** One run of the person's own test command, on the map that was open. */
+export type Run = { command: string; exit: number; boxes: Record<string, Ran>; arrows: (boolean | null)[] }
+
 /** What the pane shows. `mode` is `say` while the person types about a box. */
 export type View = {
   map?: WayMap
@@ -100,6 +106,9 @@ export type View = {
   /** Set on a map of what a branch changes. */
   review?: Review
   board?: Board
+  run?: Run
+  /** The test command that is running now. */
+  running?: string
   /** Boxes whose code changed since the map was drawn. */
   stale?: Record<string, Stale>
   selected?: string

@@ -1,6 +1,6 @@
 import type { Elements } from 'claude-code'
 
-import type { Board, Box, Change, Step, Touch, View, WayMap } from '../../types'
+import type { Board, Box, Change, Ran, Run, Step, Touch, View, WayMap } from '../../types'
 import { cameWith, mapAt, shownOf, stepOf } from './board'
 import { staleWords } from './saved'
 import { layoutMap, whereOf, type Layout, type Placed } from './layout'
@@ -51,7 +51,7 @@ export const idOfKey = (key: string | undefined): string | undefined =>
   key?.startsWith('box:') ? key.slice(4) : undefined
 
 /** Where a box's change stands: in a plan, or in what a branch changed. */
-export type Marks = Pick<View, 'plan' | 'review'>
+export type Marks = Pick<View, 'plan' | 'review' | 'run'>
 
 export const changeOf = ({ plan, review }: Marks, id: string): Change | undefined =>
   (plan ?? review)?.changes.find(change => change.box === id)
@@ -120,6 +120,19 @@ export const plainRow = (map: WayMap, box: Box, marks: Marks): string => {
     isLoose ? '(a guess)' : `(${[wordFor(marks, change), whereOf(box, 40)].filter(Boolean).join(', ')})`,
     ...(to.length > 0 ? [`→ ${to.join(', ')}`] : []),
   ].join(' ')
+}
+
+/** What a recorded run says about a box. Nothing where nobody counted. */
+const ranWord = (one: Ran | undefined): string => (one === undefined ? '' : !one.isRun ? 'not run' : one.times === undefined ? 'ran' : `ran ${one.times}×`)
+
+export const runLine = (map: WayMap, run: Run): string => {
+  const marks = map.boxes.map(box => run.boxes[box.id])
+  const unknown = marks.filter(one => one === undefined).length
+
+  return (
+    `Recorded: ${run.command}${run.exit === 0 ? '' : ` (it failed, exit ${run.exit})`}. ` +
+    `${marks.filter(one => one?.isRun).length} of ${marks.length} boxes ran${unknown > 0 ? `, ${unknown} could not be recorded` : ''}.`
+  )
 }
 
 /** What was said at the step on screen. */
@@ -191,16 +204,17 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
     const step = stepWith(one.box.id)
     const now = doing.get(one.box.id)
     const stale = view.stale?.[one.box.id]
+    const ran = view.run?.boxes[one.box.id]
     const last = [...(lines[one.y + one.rows.length + 1] ?? '')]
     const ports = last.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    const rows = boxRows(one, { top: step >= 0 ? `step ${step + 1}` : wordFor(view, change), bottom: now ?? stale ?? '' }, isGuess(view, one.box), ports)
+    const rows = boxRows(one, { top: step >= 0 ? `step ${step + 1}` : wordFor(view, change), bottom: now ?? stale ?? ranWord(ran) }, isGuess(view, one.box), ports)
 
     return (
       <Row position="absolute" top={one.y} left={one.x - 1} width={one.width + 1} height={rows.length}>
         <Button key={boxKey(one.box.id)} plain label={one.box.label} {...ready(one.box.id)} onPress={() => acts.select(one.box.id)}>
           <Row flexDirection="column">
             {rows.map(row => (
-              <Text color={colourOf(change?.kind, now) ?? (stale ? ORANGE : board && step === stepOf(board) ? BLUE : undefined)} bold={selected?.id === one.box.id} wrap="truncate-end">
+              <Text color={colourOf(change?.kind, now) ?? (stale ? ORANGE : (board && step === stepOf(board)) || ran?.isRun ? BLUE : undefined)} dimColor={ran?.isRun === false} bold={selected?.id === one.box.id} wrap="truncate-end">
                 {row}
               </Text>
             ))}
@@ -226,7 +240,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
 
         return (
           <Button key={boxKey(box.id)} plain {...ready(box.id)} onPress={() => acts.select(box.id)}>
-            {cut(plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : view.stale?.[box.id] ? ` ${view.stale[box.id]}` : '')}
+            {cut(plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : view.stale?.[box.id] ? ` ${view.stale[box.id]}` : view.run?.boxes[box.id] ? ` ${ranWord(view.run.boxes[box.id])}` : '')}
           </Button>
         )
       })}
@@ -247,6 +261,8 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
         {sequence ? canvas(sequence) : drawn ? canvas(drawn) : list()}
       </Row>
       {board && board.steps.length > 0 && <Text>{boardLine(board)}</Text>}
+      {view.running && <Text dimColor>{`Running: ${view.running}`}</Text>}
+      {view.run && <Text dimColor>{runLine(map, view.run)}</Text>}
       {stray && <Text dimColor>{`Also ${stray.kind === 'done' ? 'touched' : stray.kind}: ${stray.path}`}</Text>}
       {review?.pull?.isUnread && (
         <Text color={ORANGE}>{`Nothing is checked: the commit of this map is not here. Run git fetch origin pull/${review.pull.number}/head`}</Text>
@@ -309,6 +325,7 @@ export const stepLine = (map: WayMap, step: Step, i: number): string => {
 
 /** Rows the words about a box need at most, so the pane opens tall enough. */
 export const footerRows = (view: View, columns: number): number =>
+  (view.run && view.map ? wrapped(runLine(view.map, view.run), columns).length : view.running ? 1 : 0) +
   Math.max(0, ...(view.board?.steps ?? []).map((_, at) => wrapped(boardLine({ ...view.board!, at }), columns).length)) +
   Math.max(
     2,
@@ -326,9 +343,12 @@ export const footerRows = (view: View, columns: number): number =>
 export const detail = (map: WayMap, box: Box, change: Change | undefined, marks: Marks): string => {
   if (change) return change.why
   const name = (id: string) => map.boxes.find(b => b.id === id)?.label ?? id
-  const out = map.arrows
-    .filter(arrow => arrow.from === box.id)
-    .map(arrow => (arrow.label ? `${arrow.label} → ${name(arrow.to)}` : `→ ${name(arrow.to)}`))
+  const out = map.arrows.flatMap((arrow, i) => {
+    if (arrow.from !== box.id) return []
+    const isTaken = marks.run?.arrows[i] ?? undefined
+
+    return [`${arrow.label ? `${arrow.label} ` : ''}→ ${name(arrow.to)}${isTaken === undefined ? '' : isTaken ? ' (taken)' : ' (not taken)'}`]
+  })
   if (isGuess(marks, box)) return 'a guess: Wayfence could not find this in the code'
 
   return out.join(', ') || (box.ref?.path ?? box.files[0] ?? 'nothing more is known')

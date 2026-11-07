@@ -36,6 +36,10 @@ Wayfence keeps the last 12 maps of each folder on your computer, not in the repo
 
 Claude draws a map of that part alone, and `b` takes you back up. The top line shows where you are: `Shop > Payments > charge()`. A part you have seen before opens at once.
 
+**See what a test really runs.** `/map run npx jest src/auth.test.ts`
+
+With a map open, Wayfence runs that command once and marks the boxes: `ran 5×`, `ran` or `not run`. For the selected box it also says which arrows were taken. It works with Jest, Vitest, Node's own test runner, Mocha, Go and pytest (with pytest-cov). A box without a mark could not be recorded. The report goes to a temporary folder, not into your repo.
+
 **Show what a branch changes.** `/map pr`
 
 One map of the branch for whoever reviews it. Git says which files changed, and Claude groups them: a box is a part of the system, so 70 files still make a small map. Tests, renames and lockfiles go below it, and a file that Claude left out is named as "Not on the map".
@@ -50,6 +54,7 @@ The same map, with each box that will change marked `change` or `new` and its ex
 | --- | --- |
 | `/map [question]` | Draw a map, or reopen the last one |
 | `/map board <question>` | Explain it step by step |
+| `/map run <test command>` | Show which boxes a test run went through |
 | `/map list`, `/map open 2` | The maps kept for this folder |
 | `/map pr` | Map what this branch changes |
 | `/map pr copy`, `/map pr post` | Copy that map as text, or put it in the pull request |
@@ -115,6 +120,7 @@ A program that brings its own sandbox, such as Chromium in browser tests or `swi
 ## Pull request maps
 
 - It shows a reviewer where to look first. The groups and the sentences are Claude's: Wayfence checks that every changed file is named, not that Claude judged it well. The line counts beside each group help you to spot a large change under "routine".
+- A recorded run shows what ran and how often, not in which order. Python gives no counts. For a script such as `npm test`, Wayfence reads `package.json` to find the test tool. If it is hidden behind another one, such as Nx, name the tool itself: `/map run npx jest`. A run is stopped after ten minutes.
 - Only commits count. `/map pr` tells you how many uncommitted files are left out.
 - Posting uses GitHub's `gh` with the account that is active there, and changes only the part between Wayfence's two marks. On other hosts, use `/map pr copy`.
 - A map from somebody else's pull request is their text. Wayfence checks its places against the commit it was drawn for, when you have that commit, and never passes its words to Claude as yours.

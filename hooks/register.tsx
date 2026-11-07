@@ -10,7 +10,7 @@ import { isInPlan, planFiles } from './fence/paths'
 import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from './map/check'
 import { openingFor } from './map/editor'
 import { atRest, namedIn, withTouch } from './map/touch'
-import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, type Acts } from './map/render'
+import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, runLine, type Acts } from './map/render'
 import { MOST_WORDS, moved as walked, stepOf, withStep } from './map/board'
 import { listText, partOf, placeIn, readPlace, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
 import { layoutSteps } from './map/sequence'
@@ -21,6 +21,9 @@ import { parseReview, type RawReview } from './review/changes'
 import { readMap } from './review/import'
 import { branchOf, describe, fileAt, pullRequest, type Branch } from './review/host'
 import { MOST_TEXT, putIn, reviewText } from './review/text'
+import { recording, type Recording } from './run/command'
+import { fromGo, fromIstanbul, fromPython, fromV8, together, type Cover } from './run/cover'
+import { marksOf } from './run/marks'
 import { DRAW_MAP, PROPOSE_PLAN } from './schema'
 
 const PANE = 'wayfence'
@@ -171,6 +174,104 @@ async function lookAgain($: EngineInterface): Promise<View> {
 
     return view
   }
+}
+
+/** Ten minutes, the longest a mod may wait for a program. */
+const LONGEST_RUN = 600_000
+
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+const at = (value: unknown, key: string): unknown => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined)
+
+/** Reads the report a run left in `out`, for the files of the map alone. */
+async function coversIn($: EngineInterface, root: string, { runner }: Recording, out: string, sources: ReadonlyMap<string, string>): Promise<Map<string, Cover>> {
+  const covers = new Map<string, Cover>()
+  const real = (await $.fs.stat(root)).realPath
+  const absolute = (path: string) => [`${root}/${path}`, `${real}/${path}`]
+  const text = async (name: string) => $.fs.read(`${out}/${name}`).catch(() => '')
+  if (runner === 'node') {
+    const reports = (await $.fs.list(out)).filter(one => one.name.endsWith('.json'))
+    const read = await Promise.all(reports.map(async one => parsed(await text(one.name))))
+    for (const [path, source] of sources) {
+      const urls = absolute(path).map(one => `file://${encodeURI(one)}`)
+      const found = read.flatMap(report => {
+        const compiled = at(report, 'source-map-cache')
+        const scripts = at(report, 'result')
+
+        return (Array.isArray(scripts) ? scripts : []).flatMap(script => {
+          const url = String(at(script, 'url'))
+
+          return urls.includes(url) && at(compiled, url) === undefined ? (fromV8(at(script, 'functions'), source, url) ?? []) : []
+        })
+      })
+      if (found.length > 0) covers.set(path, together(found))
+    }
+
+    return covers
+  }
+  const report = runner === 'go' ? await text('go.out') : parsed(await text(runner === 'pytest' ? 'python.json' : 'coverage-final.json'))
+  for (const [path, source] of sources) {
+    const files = runner === 'pytest' ? at(report, 'files') : report
+    const one = [path, ...absolute(path)].map(name => at(files, name)).find(found => found !== undefined)
+    const cover = runner === 'go' ? fromGo(String(report), path, source) : runner === 'pytest' ? fromPython(one, source) : fromIstanbul(one, source)
+    if (cover) covers.set(path, cover)
+  }
+
+  return covers
+}
+
+/** Runs the person's test command once and shows on the open map which code it went through. */
+async function record($: EngineInterface, command: string): Promise<string> {
+  const { map, plan, review, running } = await read($, viewAtom)
+  if (!map || plan || review) return 'Open a map first: it is shown there. /map brings back the last one.'
+  if (map.steps) return 'A sequence diagram has no boxes in the code to show it on. Ask for a map.'
+  if (running) return `Still running: ${running}`
+  const root = await rootOf($)
+  const sources = await sourcesOf($, root, savedPaths(map))
+  const scripts = at(parsed(await $.fs.read(`${root}/package.json`).catch(() => '')), 'scripts')
+  const made = await $.process.run(['mktemp', '-d'])
+  const out = made.stdout.trim()
+  if (made.exitCode !== 0 || !out.startsWith('/')) return 'Nothing was run: there is no temporary folder to keep the report in.'
+  const job = recording(command, (scripts ?? {}) as Record<string, string>, out, [...sources.keys()])
+  const clean = () => $.process.run(['rm', '-rf', out]).catch(() => undefined)
+  if ('error' in job) {
+    await clean()
+
+    return job.error
+  }
+  await openPane($, await update($, viewAtom, ({ run: _, ...view }) => ({ ...view, running: command })), false)
+  const finish = async () => {
+    let words = ''
+    try {
+      const { exitCode, stdout, stderr } = await $.process.run(['/bin/sh', '-c', job.command], { cwd: root, env: job.env, timeoutMs: LONGEST_RUN })
+      const covers = await coversIn($, root, job, out, sources)
+      if (covers.size === 0) {
+        const last = `${stdout}\n${stderr}`.split('\n').filter(line => line.trim() !== '').slice(-3).join(' ')
+        words = `Nothing was recorded: the run left no report on the files of this map. ${exitCode === 0 ? '' : `It failed with exit ${exitCode}. `}${cut(last, 300)}`
+      } else {
+        const marks = marksOf(map, sources, covers, job.runner !== 'pytest')
+        const view = await update($, viewAtom, ({ running: _, ...now }) => (now.map?.id === map.id && !now.plan ? { ...now, run: { command, exit: exitCode, ...marks } } : now))
+        await openPane($, view, false)
+        words = view.run ? runLine(map, view.run) : `The run is over, but the map it was for is no longer open.`
+      }
+    } catch (error) {
+      words = `Nothing was recorded: ${cut(String(error), 300)}`
+    }
+    await update($, viewAtom, ({ running: _, ...now }) => now)
+    await clean()
+    $.ui.toast(words)
+  }
+  void finish()
+
+  $.ui.log(`recording: ${job.command}`, { to: 'debug' })
+  const added = job.command === command ? '' : ` Wayfence adds the coverage flags of ${job.runner}.`
+
+  return `Running: ${command}\nThe map shows which code it went through when it is done.${added} The report goes to a temporary folder, not into the repo.`
 }
 
 /** Opens a saved map, marked against the code of today. */
@@ -681,9 +782,11 @@ export const register: Register = (on, options) => {
     const started = await next(e)
     // A reload in the middle of a command leaves its variables behind.
     await dropBlock($).catch(error => $.ui.log(`the block's variables could not be cleared: ${String(error)}`, { to: 'debug' }))
+    // The one that waited for a test run is gone too.
+    await update($, viewAtom, ({ running: _, ...view }) => view)
     await $.tool.register(DRAW_MAP)
     await $.tool.register(PROPOSE_PLAN)
-    await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question] | board <question> | list | open <number> | pr | pr copy | pr post | pr <number>')
+    await registerCommand($, 'map', 'Draw or reopen a map of the code', '[question] | board <question> | run <test command> | list | open <number> | pr | pr copy | pr post | pr <number>')
     await registerCommand($, 'fence', 'Ask for a plan as a map, or manage the fence', '<task> | status | off | on | done')
     const record = await readRecord($, await rootOf($))
     await showFence($)
@@ -704,6 +807,9 @@ export const register: Register = (on, options) => {
     if (question === 'list') return { text: listText(topMaps(await savedMaps($, await rootOf($))), await $.clock.now()), isTextDisplayOnly: true }
     const [, which] = /^open (\d{1,3})$/.exec(question) ?? []
     if (which !== undefined) return { text: await openSaved($, Number(which)), isTextDisplayOnly: true }
+    if (question === 'run') return { text: 'Which test command? Try /map run npx jest <test file>', isTextDisplayOnly: true }
+    const [, command] = /^run\s+(.+)$/s.exec(question) ?? []
+    if (command !== undefined) return { text: await record($, command), isTextDisplayOnly: true }
     const [, topic] = /^board\s+(.+)$/s.exec(question) ?? []
     if (question === 'board') return { text: 'What should Claude explain? Try /map board how does login work', isTextDisplayOnly: true }
     if (topic !== undefined) {
