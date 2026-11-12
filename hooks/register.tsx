@@ -188,6 +188,18 @@ const parsed = (text: string): unknown => {
 }
 const at = (value: unknown, key: string): unknown => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[key] : undefined)
 
+/** A Go file as Go itself names it: the module of the nearest go.mod, and the path below that. */
+async function goNameOf($: EngineInterface, root: string, path: string): Promise<string | undefined> {
+  const parts = path.split('/')
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const text = await $.fs.read([root, ...parts.slice(0, i), 'go.mod'].join('/')).catch(() => undefined)
+    const name = text === undefined ? undefined : /^\s*module\s+"?([^\s"]+)/m.exec(text)?.[1]
+    if (name !== undefined) return [name, ...parts.slice(i)].join('/')
+  }
+
+  return undefined
+}
+
 /** Reads the report a run left in `out`, for the files of the map alone. */
 async function coversIn($: EngineInterface, root: string, { runner }: Recording, out: string, sources: ReadonlyMap<string, string>): Promise<Map<string, Cover>> {
   const covers = new Map<string, Cover>()
@@ -218,7 +230,8 @@ async function coversIn($: EngineInterface, root: string, { runner }: Recording,
   for (const [path, source] of sources) {
     const files = runner === 'pytest' ? at(report, 'files') : report
     const one = [path, ...absolute(path)].map(name => at(files, name)).find(found => found !== undefined)
-    const cover = runner === 'go' ? fromGo(String(report), path, source) : runner === 'pytest' ? fromPython(one, source) : fromIstanbul(one, source)
+    const name = runner === 'go' ? await goNameOf($, root, path) : undefined
+    const cover = runner === 'go' ? (name === undefined ? undefined : fromGo(String(report), name, source)) : runner === 'pytest' ? fromPython(one, source) : fromIstanbul(one, source)
     if (cover) covers.set(path, cover)
   }
 
@@ -227,8 +240,10 @@ async function coversIn($: EngineInterface, root: string, { runner }: Recording,
 
 /** Runs the person's test command once and shows on the open map which code it went through. */
 async function record($: EngineInterface, command: string): Promise<string> {
-  const { map, plan, review, running } = await read($, viewAtom)
-  if (!map || plan || review) return 'Open a map first: it is shown there. /map brings back the last one.'
+  // The code may have moved since the map was drawn.
+  const { map, plan, review, running } = await lookAgain($)
+  if (!map) return 'Open a map first: the run is shown on it. /map brings back the last one, and /map <question> asks for one.'
+  if (plan || review) return `What is open is ${plan ? 'a plan' : 'the map of a branch'}, and a run is shown on a map of the code. /map open 1 opens the last one, and /map <question> asks for one.`
   if (map.steps) return 'A sequence diagram has no boxes in the code to show it on. Ask for a map.'
   if (running) return `Still running: ${running}`
   const root = await rootOf($)

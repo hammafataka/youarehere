@@ -71,7 +71,7 @@ const VITEST = {
 describe('reading a report', () => {
   test('how often each function ran, in the words of each tool', () => {
     expect(calls(fromV8(V8, JS), 'a.js', JS)).toEqual([2, 0, 2])
-    expect(calls(fromGo(GO_OUT, 'pay/pay.go', GO), 'pay.go', GO)).toEqual([2, 0, 0])
+    expect(calls(fromGo(GO_OUT, 'example.com/shop/pay/pay.go', GO), 'pay.go', GO)).toEqual([2, 0, 0])
     expect(calls(fromPython({ executed_lines: [4, 5, 7, 9, 11, 14, 18], missing_lines: [10, 15] }, PY), 'pay.py', PY)).toEqual([1, 0, undefined])
     expect(calls(fromIstanbul(JEST, TS), 'token.ts', TS)).toEqual([3])
     expect(calls(fromIstanbul(VITEST, VT), 'pay.ts', VT)).toEqual([3, 1, 0])
@@ -79,13 +79,13 @@ describe('reading a report', () => {
   test('a line in a branch that was not taken did not run, though its function did', () => {
     const cover = fromV8(V8, JS)!
     expect([cover.at(JS.indexOf('add(1')), cover.at(JS.indexOf('return 0'))]).toEqual([2, 0])
-    expect(fromGo(GO_OUT, 'pay/pay.go', GO)!.at(GO.indexOf('return refund'))).toBe(0)
+    expect(fromGo(GO_OUT, 'example.com/shop/pay/pay.go', GO)!.at(GO.indexOf('return refund'))).toBe(0)
     expect(['return refund', 'return money'].map(text => fromIstanbul(VITEST, VT)!.at(VT.indexOf(text)))).toEqual([1, 2])
   })
   test('code that ran because its file was loaded, and code that was compiled on the way, say nothing', () => {
     expect(fromV8(V8, JS)!.at(JS.indexOf('module.exports'))).toBe(undefined)
     expect(fromV8([{ ranges: [{ startOffset: 0, endOffset: 900, count: 1 }] }], JS)).toBe(undefined)
-    expect(fromGo(GO_OUT, 'other/pay2.go', GO)).toBe(undefined)
+    expect(fromGo(GO_OUT, 'example.com/shop/pay/pay2.go', GO)).toBe(undefined)
     expect(fromIstanbul(undefined, TS)).toBe(undefined)
   })
   test('TypeScript that Node ran itself keeps its places', () => {
@@ -94,6 +94,15 @@ describe('reading a report', () => {
     const raw = [{ ranges: [{ startOffset: 0, endOffset: whole, count: 1 }] }, ...V8.slice(1)]
     expect(calls(fromV8(raw, JS, url), 'a.ts', JS)).toEqual([2, 0, 2])
     expect(fromV8(raw, JS, `${url}x`)).toBe(undefined)
+  })
+  test('Go lists a block once for each package that was tested, and files of one name are kept apart', () => {
+    // As `go test -coverpkg=./... ./...` wrote it, with a package before it that calls nothing here.
+    const none = GO_OUT.replace(/ \d+$/gm, ' 0').replace('mode: count\n', '')
+    const other = 'example.com/shop/internal/pay/pay.go:6.2,6.11 1 9\n'
+    const both = `mode: count\n${none}${other}${GO_OUT.replace('mode: count\n', '')}${none}`
+    const cover = fromGo(both, 'example.com/shop/pay/pay.go', GO)!
+    expect(calls(cover, 'pay.go', GO)).toEqual([2, 0, 0])
+    expect(cover.at(GO.indexOf('s.total +='))).toBe(2)
   })
   test('several processes are added up', () => {
     const one = fromV8(V8, JS)!
@@ -134,10 +143,11 @@ describe('in a session', () => {
   const world = (on: On, exitCode = 0, hasReport = true) => {
     let resolve = () => {}
     const promise = new Promise<void>(done => { resolve = done })
-    const w = { ran: [] as string[], removed: [] as string[], toasts: [] as string[], over: { promise, resolve: () => resolve() } }
+    const w = { ran: [] as string[], removed: [] as string[], toasts: [] as string[], above: '', kept: undefined as unknown, over: { promise, resolve: () => resolve() } }
     const out = (stdout: string, code = 0) => ({ value: { exitCode: code, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     on('clock.now', () => ({ value: 0 }))
-    on('store.get', () => ({ value: undefined, version: 0 }))
+    on('store.get', () => ({ value: w.kept, version: 0 }) as never)
+    on('store.set', (_, e) => { if (e.key === 'maps') w.kept = e.value; return { value: { isSet: true } } as never })
     on('session.root', () => ({ value: '/w/repo' }))
     on('ui.status', () => ({ value: undefined }))
     on('ui.log', () => ({ value: undefined }))
@@ -146,8 +156,8 @@ describe('in a session', () => {
     on('fs.exists', () => ({ value: true }))
     on('fs.list', () => ({ value: hasReport ? [{ name: 'coverage-1.json', kind: 'file' }] : [] }) as never)
     on('fs.read', (_, e) => {
-      if (e.path.endsWith('coverage-1.json')) return { value: JSON.stringify({ result: [{ url: 'file:///w/repo/a.js', functions: V8 }] }) }
-      if (e.path.endsWith('a.js')) return { value: JS }
+      if (e.path.endsWith('coverage-1.json')) return { value: JSON.stringify({ result: [{ url: 'file:///w/repo/a.js', functions: w.above === '' ? V8 : V8.map(one => ({ ...one, ranges: one.ranges.map(range => ({ ...range, startOffset: one.functionName === '' ? 0 : range.startOffset + w.above.length, endOffset: range.endOffset + w.above.length })) })) }] }) }
+      if (e.path.endsWith('a.js')) return { value: w.above + JS }
       throw new Error('ENOENT')
     })
     on('fs.stat', (_, e) => ({ value: { kind: e.path.endsWith('.js') ? 'file' : 'dir', size: 1, mtimeMs: 1, isLink: false, realPath: e.path } }))
@@ -188,6 +198,24 @@ describe('in a session', () => {
     expect(await text()).toMatch(/─ ran 2× [^]*─ not run [^]*it failed, exit 1\)\. 1 of 2 boxes ran\.[^]*→ UNUSED \(taken\)/)
     expect(await text()).not.toMatch(/Running:/)
     await ui.unmount()
+  })
+  test('code that moved since the map was drawn is found where it is now', async ($, on) => {
+    const w = world(on)
+    await draw($)
+    w.above = '// one\n// two\n'
+    w.over.resolve()
+    await map($, 'run node --test a.test.js')
+    await settled($, w)
+    const ui = await mount($)
+    // Line 2 was `unused` and is a comment now, line 3 was `pick` and is `add`.
+    expect((await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')).toMatch(/a\.js:5 [^]*─ ran 2× [^]*a\.js:4 [^]*─ not run [^]*→ UNUSED \(taken\)/)
+    await ui.unmount()
+  })
+  test('on a plan it names a command that opens a map', async ($, on) => {
+    const w = world(on)
+    await $.tool.call({ tool: 'mcp__wayfence__propose_plan', name: 'p', task: 't', boxes: [{ id: 'pick', label: 'PICK', ref: { path: 'a.js', symbol: 'pick' }, files: ['a.js'] }], arrows: [], changes: [{ box: 'pick', kind: 'change', files: ['a.js'], why: 'w' }] } as never)
+    expect(await map($, 'run npx jest')).toMatch(/is a plan[^]*\/map open 1/)
+    expect(w.ran).toEqual([])
   })
   test('without a report it says so, and marks nothing', async ($, on) => {
     const w = world(on, 1, false)

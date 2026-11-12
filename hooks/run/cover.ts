@@ -73,15 +73,24 @@ export const fromV8 = (raw: unknown, source: string, url = ''): Cover | undefine
   return { calls: ({ body }) => innermost(inner, body), at: at => innermost(inner, at) }
 }
 
-/** `go test -coverprofile`: one block a line, `path:line.col,line.col statements count`. */
-export const fromGo = (profile: string, path: string, source: string): Cover | undefined => {
+/**
+ * `go test -coverprofile`: one block a line, `name:line.col,line.col statements count`.
+ * `name` is the file as Go names it, below its module. With several packages
+ * each block stands there once for every package that was tested.
+ */
+export const fromGo = (profile: string, name: string, source: string): Cover | undefined => {
   const starts = startsOf(source)
   const at = (line: string, col: string) => (starts[Number(line) - 1] ?? source.length) + Number(col) - 1
-  const spots = profile.split('\n').flatMap((row): Spot[] => {
-    const [, file, l1, c1, l2, c2, count] = /^(.+):(\d+)\.(\d+),(\d+)\.(\d+) \d+ (\d+)$/.exec(row) ?? []
-
-    return file !== undefined && (file === path || file.endsWith(`/${path}`)) ? [{ from: at(l1!, c1!), to: at(l2!, c2!), count: Number(count) }] : []
-  }).sort((a, b) => a.from - b.from)
+  const blocks = new Map<string, Spot>()
+  for (const row of profile.split('\n')) {
+    if (!row.startsWith(`${name}:`)) continue
+    const [, l1, c1, l2, c2, count] = /^(\d+)\.(\d+),(\d+)\.(\d+) \d+ (\d+)$/.exec(row.slice(name.length + 1).trim()) ?? []
+    if (count === undefined) continue
+    const spot = { from: at(l1!, c1!), to: at(l2!, c2!), count: Number(count) }
+    const key = `${spot.from},${spot.to}`
+    blocks.set(key, { ...spot, count: spot.count + (blocks.get(key)?.count ?? 0) })
+  }
+  const spots = [...blocks.values()].sort((a, b) => a.from - b.from)
   if (spots.length === 0) return undefined
 
   return { calls: ({ body, to }) => spots.find(spot => spot.from >= body && spot.from < to)?.count, at: offset => innermost(spots, offset) }

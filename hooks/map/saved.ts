@@ -105,6 +105,17 @@ export const staleBoxes = (
 
     return line === undefined ? box : { ...box, ref: { ...box.ref, line } }
   })
+  // The line of an arrow is in the code of the box it starts from, and moves with it.
+  const shiftOf = (id: string, path: string | undefined) => {
+    const i = map.boxes.findIndex(box => box.id === id)
+    const [was, is] = [map.boxes[i]?.ref, now.boxes[i]?.ref]
+
+    return was?.line !== undefined && is?.line !== undefined && was.path === path ? is.line - was.line : 0
+  }
+  const arrows = map.arrows.map(arrow =>
+    arrow.ref?.line === undefined ? arrow : { ...arrow, ref: { ...arrow.ref, line: Math.max(1, arrow.ref.line + shiftOf(arrow.from, arrow.ref.path)) } },
+  )
+  if (JSON.stringify(arrows) !== JSON.stringify(map.arrows)) now.arrows = checkMap({ ...map, arrows }, sources).arrows
   const stale: Record<string, Stale> = {}
   const next: SavedMap['prints'] = {}
   now.boxes.forEach((box, i) => {

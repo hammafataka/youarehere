@@ -120,7 +120,7 @@ A program that brings its own sandbox, such as Chromium in browser tests or `swi
 ## Pull request maps
 
 - It shows a reviewer where to look first. The groups and the sentences are Claude's: Wayfence checks that every changed file is named, not that Claude judged it well. The line counts beside each group help you to spot a large change under "routine".
-- A recorded run shows what ran and how often, not in which order. Python gives no counts. For a script such as `npm test`, Wayfence reads `package.json` to find the test tool. If it is hidden behind another one, such as Nx, name the tool itself: `/map run npx jest`. A run is stopped after ten minutes.
+- A recorded run shows what ran and how often, not in which order. Python gives no counts. For a script such as `npm test`, Wayfence reads `package.json` to find the test tool. If it is hidden behind another one, such as Nx, name the tool itself: `/map run npx jest`. A run is stopped after ten minutes. Code that a test starts in a separate program, such as a server, can be missed and is then shown as `not run`.
 - Only commits count. `/map pr` tells you how many uncommitted files are left out.
 - Posting uses GitHub's `gh` with the account that is active there, and changes only the part between Wayfence's two marks. On other hosts, use `/map pr copy`.
 - A map from somebody else's pull request is their text. Wayfence checks its places against the commit it was drawn for, when you have that commit, and never passes its words to Claude as yours.
