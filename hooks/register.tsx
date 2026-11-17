@@ -9,6 +9,7 @@ import {
 import { isInPlan, planFiles } from './fence/paths'
 import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from './map/check'
 import { openingFor } from './map/editor'
+import { keepView, keptView } from './map/keep'
 import { atRest, namedIn, withTouch } from './map/touch'
 import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, runLine, type Acts } from './map/render'
 import { MOST_WORDS, moved as walked, stepOf, withStep } from './map/board'
@@ -42,6 +43,8 @@ const rootAtom = atom({ plugin: 'wayfence', key: 'root' } as const, '', { shape:
 let startRoot = ''
 /** What the last drawing showed: the arrow keys answer from it at once. */
 let shown: { order: string[]; selected?: string; isSaying: boolean } = { order: [], isSaying: false }
+/** Whether the pane is open: closing it by hand is remembered with the picture. */
+let isPaneOpen = false
 
 async function toRoot($: EngineInterface, cwd: string): Promise<string> {
   const top = await git($, cwd, ['rev-parse', '--show-toplevel']).catch(() => undefined)
@@ -107,6 +110,32 @@ async function touchNamed($: EngineInterface, command: unknown, isReadOnly: bool
   if (named.length > 0) await drawTouches($, list => withTouch(list, named, isReadOnly ? 'reading' : 'in use'))
 }
 
+/** Notes the picture in the conversation, which is all that the next process of this session gets. */
+async function keep($: EngineInterface): Promise<void> {
+  await keepView($, await read($, viewAtom), isPaneOpen, await read($, openAtom), await read($, touchesAtom))
+}
+
+/** Puts back what an earlier process of this session showed. `false` where there is nothing to put back. */
+async function restore($: EngineInterface, record: FenceRecord | undefined): Promise<boolean> {
+  const kept = await keptView($)
+  const now = await read($, viewAtom)
+  isPaneOpen = kept?.isOpen ?? false
+  // After a reload the state is still there, and newer than the note.
+  if (!kept?.view || now.map || now.waiting !== undefined) return false
+  let { view } = kept
+  if (view.plan && view.plan.state !== 'draft') {
+    // What was approved is read from Wayfence's own copy. The note only says which plan it was.
+    if (record?.plan.approvedAt === undefined || record.plan.approvedAt !== view.plan.approvedAt) return false
+    view = { ...view, plan: record.plan, map: record.plan.map }
+  }
+  await update($, viewAtom, () => view)
+  await update($, touchesAtom, () => kept.touches)
+  if (record?.isOn) await update($, openAtom, () => kept.open)
+  if (kept.isOpen) await openPane($, await lookAgain($), false)
+
+  return true
+}
+
 async function openPane($: EngineInterface, view: View, isAsked: boolean): Promise<boolean> {
   const drawn = layoutFor(view, WIDE) ?? (view.map ? layoutSteps(view.map, WIDE) : undefined)
   const columns = Math.max(48, drawn ? drawn.width + 2 : EMPTY)
@@ -117,6 +146,8 @@ async function openPane($: EngineInterface, view: View, isAsked: boolean): Promi
     columns,
     ...(isAsked ? { focus: true as const } : {}),
   })
+  isPaneOpen = true
+  await keep($)
 
   return isPlaced
 }
@@ -558,6 +589,7 @@ async function approve($: EngineInterface): Promise<void> {
   resetGuard()
   await update($, viewAtom, () => ({ map: plan.map, plan }))
   await update($, openAtom, () => [])
+  await keep($)
   await showFence($)
   await say(
     $,
@@ -576,6 +608,7 @@ async function lift($: EngineInterface, isDone: boolean): Promise<string> {
   await showFence($)
   await update($, openAtom, () => [])
   await update($, viewAtom, view => (view.plan?.state === 'approved' ? { ...view, plan } : view))
+  await keep($)
 
   return isDone
     ? `"${plan.name}" is done and the fence is off.`
@@ -674,6 +707,7 @@ function actsFor($: EngineInterface): Acts {
   },
   say: async words => {
     const view = await update($, viewAtom, ({ mode: _, ...rest }) => (rest.plan?.state === 'draft' ? { ...rest, asked: words } : rest))
+    await keep($)
     const again = view.plan
       ? ` Then call mcp__wayfence__propose_plan again with the whole plan, name "${view.plan.name}".`
       : view.review
@@ -740,6 +774,7 @@ function actsFor($: EngineInterface): Acts {
     const from = at === 0 ? 0 : board.steps[at - 1]!.boxes
     const box = map.boxes[Math.min(from, board.steps[at]!.boxes - 1)]
     await update($, viewAtom, view => ({ ...view, board: next, ...(box ? { selected: box.id } : {}) }))
+    await keep($)
     if (box) await $.ui.focus({ requestId: PANE, key: boxKey(box.id) })
   },
   copy: async () => $.ui.toast((await copyReview($)).startsWith('Copied') ? 'Copied as Markdown.' : 'This terminal has no clipboard. /map pr copy prints the text.'),
@@ -805,7 +840,8 @@ export const register: Register = (on, options) => {
     await registerCommand($, 'fence', 'Ask for a plan as a map, or manage the fence', '<task> | status | off | on | done')
     const record = await readRecord($, await rootOf($))
     await showFence($)
-    if (record?.isOn) await update($, viewAtom, view => (view.map ? view : { map: record.plan.map, plan: record.plan }))
+    const isBack = await restore($, record)
+    if (!isBack && record?.isOn) await update($, viewAtom, view => (view.map ? view : { map: record.plan.map, plan: record.plan }))
 
     return started
   })
@@ -968,6 +1004,7 @@ export const register: Register = (on, options) => {
     await lookAgain($)
     await guardTurn($, notesFor($))
     await showFence($)
+    await keep($)
 
     return done
   })
@@ -976,6 +1013,8 @@ export const register: Register = (on, options) => {
   on('ui.close', { id: PANE }, async ($, e, next) => {
     const closed = await next(e)
     if (e.origin.kind === 'person' && closed.deny === undefined) {
+      isPaneOpen = false
+      await keep($)
       const { map, plan } = await read($, viewAtom)
       if (map) $.ui.toast(`Closed. Type ${plan ? '/fence' : '/map'} to bring it back.`)
     }

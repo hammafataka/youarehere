@@ -121,6 +121,17 @@ export type View = {
   asked?: string
 }
 
+/** The view as it is noted in the conversation, for the next process of the session. */
+export type Kept = {
+  version: 1
+  /** Whether the pane was open. */
+  isOpen: boolean
+  /** Missing where it was too large to note. */
+  view?: View
+  open: string[]
+  touches: Touch[]
+}
+
 /**
  * Claude at a file. `in use`: a command that can write names it. `done`: its
  * content changed. `isChanged` remembers that while it is read again.

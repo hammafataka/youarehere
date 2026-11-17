@@ -32,6 +32,8 @@ Claude explains in short steps, and the map grows with each one. `n` and `p` wal
 
 Wayfence keeps the last 12 maps of each folder on your computer, not in the repo. When the code a box stands on has changed since, the box says `outdated`, and `gone` when its place no longer exists. Code that only moved is not marked. Press `r` to have Claude update the map.
 
+If you leave a session for Claude Code's list of sessions (the left arrow) and come back, the map you had open is there again. So is a plan you had not approved yet. A map you closed stays closed.
+
 **Look inside a box.** Press `z`
 
 Claude draws a map of that part alone, and `b` takes you back up. The top line shows where you are: `Shop > Payments > charge()`. A part you have seen before opens at once.
