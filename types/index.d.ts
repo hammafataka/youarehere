@@ -109,6 +109,8 @@ export type View = {
   run?: Run
   /** The test command that is running now. */
   running?: string
+  /** Why the last test run marked nothing. */
+  failure?: string
   /** Boxes whose code changed since the map was drawn. */
   stale?: Record<string, Stale>
   selected?: string

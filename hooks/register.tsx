@@ -22,9 +22,10 @@ import { parseReview, type RawReview } from './review/changes'
 import { readMap } from './review/import'
 import { branchOf, describe, fileAt, pullRequest, type Branch } from './review/host'
 import { MOST_TEXT, putIn, reviewText } from './review/text'
-import { recording, type Recording } from './run/command'
+import { KNOWN, recording, type Recording } from './run/command'
 import { fromGo, fromIstanbul, fromPython, fromV8, together, type Cover } from './run/cover'
 import { marksOf } from './run/marks'
+import { binsOf, commandFor, fetched, namesOf, testsIn, tools } from './run/suggest'
 import { DRAW_MAP, PROPOSE_PLAN } from './schema'
 
 const PANE = 'wayfence'
@@ -269,6 +270,36 @@ async function coversIn($: EngineInterface, root: string, { runner }: Recording,
   return covers
 }
 
+/** Whether the project has a test tool, so that `npx` starts it and does not download it. */
+async function hasTool($: EngineInterface, root: string, tool: string): Promise<boolean> {
+  for (const path of binsOf(root, tool)) if (await $.fs.exists(path).catch(() => false)) return true
+
+  return false
+}
+
+async function scriptsOf($: EngineInterface, root: string): Promise<Record<string, string>> {
+  return (at(parsed(await $.fs.read(`${root}/package.json`).catch(() => '')), 'scripts') ?? {}) as Record<string, string>
+}
+
+/** Test commands of this project that fit the map: the tests that name its files, run as the project runs them. */
+async function testsFor($: EngineInterface, map: WayMap): Promise<string> {
+  const root = await rootOf($)
+  const names = namesOf(savedPaths(map))
+  if (names.length === 0) return ''
+  const found = await git($, root, ['grep', '-F', '-I', '-o', ...names.flatMap(name => ['-e', name])]).catch(() => undefined)
+  if (found?.exitCode !== 0) return ''
+  const scripts = await scriptsOf($, root)
+  const has: string[] = []
+  for (const tool of tools) if (await hasTool($, root, tool)) has.push(tool)
+  const commands = [...new Set(testsIn(found.stdout).map(test => commandFor(test, scripts, has)))].filter(one => one !== undefined).slice(0, 3)
+
+  return commands.length === 0 ? '' : `\nThese tests name code on this map:\n${commands.map(one => `  /map run ${one}`).join('\n')}`
+}
+
+/** What a failed command said last, without the lines that never say why. */
+const lastWords = (text: string): string =>
+  cut(text.replace(/\x1b\[[\d;]*m/g, '').split('\n').map(line => line.trim()).filter(line => line !== '' && !/^(Snapshots|Time|Duration|Start at)\b/.test(line)).slice(-3).join(' '), 300)
+
 /** Runs the person's test command once and shows on the open map which code it went through. */
 async function record($: EngineInterface, command: string): Promise<string> {
   // The code may have moved since the map was drawn.
@@ -278,35 +309,46 @@ async function record($: EngineInterface, command: string): Promise<string> {
   if (map.steps) return 'A sequence diagram has no boxes in the code to show it on. Ask for a map.'
   if (running) return `Still running: ${running}`
   const root = await rootOf($)
+  if (command === '') return `Which test command?${(await testsFor($, map)) || ` Wayfence can record ${KNOWN}, for example /map run npx jest <test file>`}`
+  const tool = fetched(command)
+  if (tool !== undefined && !(await hasTool($, root, tool)))
+    return `Nothing was run: ${tool} is not installed in this project, so npx would download it.${await testsFor($, map)}`
   const sources = await sourcesOf($, root, savedPaths(map))
-  const scripts = at(parsed(await $.fs.read(`${root}/package.json`).catch(() => '')), 'scripts')
   const made = await $.process.run(['mktemp', '-d'])
   const out = made.stdout.trim()
   if (made.exitCode !== 0 || !out.startsWith('/')) return 'Nothing was run: there is no temporary folder to keep the report in.'
-  const job = recording(command, (scripts ?? {}) as Record<string, string>, out, [...sources.keys()])
+  const job = recording(command, await scriptsOf($, root), out, [...sources.keys()])
   const clean = () => $.process.run(['rm', '-rf', out]).catch(() => undefined)
   if ('error' in job) {
     await clean()
 
     return job.error
   }
-  await openPane($, await update($, viewAtom, ({ run: _, ...view }) => ({ ...view, running: command })), false)
+  await openPane($, await update($, viewAtom, ({ run: _, failure: _f, ...view }) => ({ ...view, running: command })), false)
   const finish = async () => {
     let words = ''
+    const fail = async (why: string) => {
+      words = why
+      const view = await update($, viewAtom, ({ running: _, ...now }) => (now.map?.id === map.id && !now.plan ? { ...now, failure: why } : now))
+      if (view.failure === why) await openPane($, view, false)
+    }
     try {
       const { exitCode, stdout, stderr } = await $.process.run(['/bin/sh', '-c', job.command], { cwd: root, env: job.env, timeoutMs: LONGEST_RUN })
       const covers = await coversIn($, root, job, out, sources)
+      const marks = marksOf(map, sources, covers, job.runner !== 'pytest')
+      const said = lastWords(`${stdout}\n${stderr}`)
       if (covers.size === 0) {
-        const last = `${stdout}\n${stderr}`.split('\n').filter(line => line.trim() !== '').slice(-3).join(' ')
-        words = `Nothing was recorded: the run left no report on the files of this map. ${exitCode === 0 ? '' : `It failed with exit ${exitCode}. `}${cut(last, 300)}`
+        await fail(`Nothing was recorded: the run left no report on the files of this map. ${exitCode === 0 ? '' : `It failed with exit ${exitCode}. `}${said}`)
+      } else if (exitCode !== 0 && !Object.values(marks.boxes).some(one => one.isRun)) {
+        // A tool that finds or loads no test reports every line as not run, which says nothing about the code.
+        await fail(`Nothing is marked: "${command}" failed with exit ${exitCode} and ran no code of this map. It said: ${said}`)
       } else {
-        const marks = marksOf(map, sources, covers, job.runner !== 'pytest')
         const view = await update($, viewAtom, ({ running: _, ...now }) => (now.map?.id === map.id && !now.plan ? { ...now, run: { command, exit: exitCode, ...marks } } : now))
         await openPane($, view, false)
         words = view.run ? runLine(map, view.run) : `The run is over, but the map it was for is no longer open.`
       }
     } catch (error) {
-      words = `Nothing was recorded: ${cut(String(error), 300)}`
+      await fail(`Nothing was recorded: ${cut(String(error), 300)}`)
     }
     await update($, viewAtom, ({ running: _, ...now }) => now)
     await clean()
@@ -858,7 +900,7 @@ export const register: Register = (on, options) => {
     if (question === 'list') return { text: listText(topMaps(await savedMaps($, await rootOf($))), await $.clock.now()), isTextDisplayOnly: true }
     const [, which] = /^open (\d{1,3})$/.exec(question) ?? []
     if (which !== undefined) return { text: await openSaved($, Number(which)), isTextDisplayOnly: true }
-    if (question === 'run') return { text: 'Which test command? Try /map run npx jest <test file>', isTextDisplayOnly: true }
+    if (question === 'run') return { text: await record($, ''), isTextDisplayOnly: true }
     const [, command] = /^run\s+(.+)$/s.exec(question) ?? []
     if (command !== undefined) return { text: await record($, command), isTextDisplayOnly: true }
     const [, topic] = /^board\s+(.+)$/s.exec(question) ?? []

@@ -5,6 +5,7 @@ import { readFunctions } from '../hooks/map/code'
 import { recording } from '../hooks/run/command'
 import { fromGo, fromIstanbul, fromPython, fromV8, together, type Cover } from '../hooks/run/cover'
 import { marksOf } from '../hooks/run/marks'
+import { binsOf, commandFor, fetched, namesOf, testsIn } from '../hooks/run/suggest'
 import type { WayMap } from '../types'
 
 const run = (command: string, scripts: Record<string, string> = {}, files = ['src/pay.ts']) => {
@@ -140,7 +141,8 @@ describe('the marks on a map', () => {
 })
 
 describe('in a session', () => {
-  const world = (on: On, exitCode = 0, hasReport = true) => {
+  /** `installed` are the tools of the project, `idle` a run that reaches no code. */
+  const world = (on: On, exitCode = 0, hasReport = true, { installed = ['jest'], isIdle = false, said = '1 failing' }: { installed?: string[]; isIdle?: boolean; said?: string } = {}) => {
     let resolve = () => {}
     const promise = new Promise<void>(done => { resolve = done })
     const w = { ran: [] as string[], removed: [] as string[], toasts: [] as string[], above: '', kept: undefined as unknown, over: { promise, resolve: () => resolve() } }
@@ -153,9 +155,11 @@ describe('in a session', () => {
     on('ui.log', () => ({ value: undefined }))
     on('ui.toast', (_, e) => { w.toasts.push(e.text); return { value: undefined } })
     on('ui.open', () => ({ value: { isPlaced: true } }) as never)
-    on('fs.exists', () => ({ value: true }))
+    on('fs.exists', (_, e) => ({ value: !e.path.includes('/.bin/') || installed.some(tool => e.path === `/w/node_modules/.bin/${tool}`) }))
     on('fs.list', () => ({ value: hasReport ? [{ name: 'coverage-1.json', kind: 'file' }] : [] }) as never)
     on('fs.read', (_, e) => {
+      if (e.path.endsWith('package.json')) return { value: JSON.stringify({ scripts: { 'test:a': 'node --test ./a.test.js', both: 'x && node --test b.test.js' } }) }
+      if (e.path.endsWith('coverage-1.json') && isIdle) return { value: JSON.stringify({ result: [{ url: 'file:///w/repo/a.js', functions: V8.map(one => ({ ...one, ranges: one.ranges.map(range => ({ ...range, count: 0 })) })) }] }) }
       if (e.path.endsWith('coverage-1.json')) return { value: JSON.stringify({ result: [{ url: 'file:///w/repo/a.js', functions: w.above === '' ? V8 : V8.map(one => ({ ...one, ranges: one.ranges.map(range => ({ ...range, startOffset: one.functionName === '' ? 0 : range.startOffset + w.above.length, endOffset: range.endOffset + w.above.length })) })) }] }) }
       if (e.path.endsWith('a.js')) return { value: w.above + JS }
       throw new Error('ENOENT')
@@ -164,17 +168,18 @@ describe('in a session', () => {
     on('process.run', async (_, e) => {
       if (e.argv[0] === 'mktemp') return out('/tmp/rec\n')
       if (e.argv[0] === 'rm') { w.removed.push(e.argv.slice(1).join(' ')); return out('') }
+      if (e.argv.includes('grep')) return out('b.test.js:core\na.test.js:core\na.test.js:core\nREADME.md:core\n')
       if (e.argv[0] !== '/bin/sh') return out('', 1)
       w.ran.push(e.argv[2]!)
       await w.over.promise
 
-      return out('1 failing', exitCode)
+      return out(said, exitCode)
     })
 
     return w
   }
-  const draw = ($: Engine) =>
-    $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 't', boxes: ['pick', 'unused'].map(id => ({ id, label: id.toUpperCase(), ref: { path: 'a.js', symbol: id } })), arrows: [{ from: 'pick', to: 'unused', ref: { path: 'a.js', line: 5, symbol: 'add' } }] })
+  const draw = ($: Engine, more = 'a.js') =>
+    $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 't', boxes: ['pick', 'unused'].map(id => ({ id, label: id.toUpperCase(), ref: { path: 'a.js', symbol: id }, files: ['a.js', more] })), arrows: [{ from: 'pick', to: 'unused', ref: { path: 'a.js', line: 5, symbol: 'add' } }] })
   const map = async ($: Engine, args: string) => ((await $.command.run({ command: 'map', args } as never)) as { text?: string }).text ?? ''
   const mount = ($: Engine) =>
     $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props: { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as never)
@@ -229,6 +234,46 @@ describe('in a session', () => {
     expect((await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')).not.toMatch(/not run|ran /)
     await ui.unmount()
   })
+  test('a run that failed before it reached the code marks nothing, and the map says why', async ($, on) => {
+    const w = world(on, 1, true, { isIdle: true, said: 'Test Suites: 77 failed\n\u001b[1mTests:\u001b[0m 0 total\nSnapshots: 0 total\nTime: 1 s\nRan all test suites matching of|one' })
+    await draw($)
+    const ui = await mount($)
+    const text = async () => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')
+    w.over.resolve()
+    await map($, 'run node --test a.test.js')
+    await settled($, w)
+    expect(await text()).toMatch(/Nothing is marked: "node --test a\.test\.js" failed with exit 1[^]*77 failed Tests: 0 total Ran all/)
+    expect(await text()).not.toMatch(/not run|Recorded/)
+    await ui.unmount()
+  })
+  test('a run that passed and went elsewhere still says what did not run', async ($, on) => {
+    const w = world(on, 0, true, { isIdle: true })
+    await draw($)
+    w.over.resolve()
+    await map($, 'run node --test a.test.js')
+    await settled($, w)
+    const ui = await mount($)
+    expect((await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')).toMatch(/not run[^]*0 of 2 boxes ran/)
+    await ui.unmount()
+  })
+  test('a tool the project does not have is not downloaded, and its own tests are named', async ($, on) => {
+    const w = world(on, 0, true, { installed: [] })
+    await draw($, 'core.js')
+    expect(await map($, 'run npx jest a.test.js')).toMatch(/Nothing was run: jest is not installed[^]*\n {2}\/map run npm run test:a\n {2}\/map run node --test b\.test\.js$/)
+    expect(w.ran).toEqual([])
+  })
+  test('a tool of the workspace above is there', async ($, on) => {
+    const w = world(on)
+    await draw($)
+    expect(await map($, 'run npx jest a.test.js')).toMatch(/^Running: npx jest/)
+    w.over.resolve()
+    await settled($, w)
+  })
+  test('/map run alone names the tests that fit the map', async ($, on) => {
+    world(on)
+    await draw($, 'core.js')
+    expect(await map($, 'run')).toMatch(/Which test command\?\nThese tests name code on this map:\n {2}\/map run npm run test:a\n {2}\/map run npx jest b\.test\.js$/)
+  })
   test('nothing runs without a map, or for a tool it does not know', async ($, on) => {
     const w = world(on)
     expect(await map($, 'run npx jest')).toMatch(/Open a map first/)
@@ -236,5 +281,24 @@ describe('in a session', () => {
     expect(await map($, 'run cargo test')).toMatch(/does not know/)
     expect(w.ran).toEqual([])
     expect(w.removed.length).toBe(1)
+  })
+})
+
+describe('the tests that fit a map', () => {
+  test('npx is only held for tools it would download', () => {
+    expect(['npx jest a', 'CI=1 npx vitest run', 'npx tsx --test a', 'npm test', 'yarn jest', 'npx jest@29'].map(fetched)).toEqual(['jest', 'vitest', undefined, undefined, undefined, undefined])
+    expect(binsOf('/w/repo', 'jest')).toEqual(['/w/repo/node_modules/.bin/jest', '/w/node_modules/.bin/jest'])
+  })
+  test('names that say nothing are left out, and the test that names the most comes first', () => {
+    expect(namesOf(['src/RepoDiscovery.mjs', 'src/index.ts', 'a/api.go', 'src/login.test.ts', 'b/RepoDiscovery.ts'])).toEqual(['RepoDiscovery'])
+    expect(testsIn('src/a.ts:One\nt/z.test.mjs:One\nt/z.test.mjs:Two\nt/a.test.mjs:One\nt/a.test.mjs:One\npay/pay_test.go:One\ntests/test_x.py:One\n')).toEqual(['t/z.test.mjs', 'pay/pay_test.go', 't/a.test.mjs', 'tests/test_x.py'])
+  })
+  test('each is run as the project runs it', () => {
+    const scripts = { one: 'node --import ./r.mjs --test t/a.test.mjs', two: 'x && node --test t/b.test.mjs' }
+    expect(commandFor('t/a.test.mjs', scripts, ['jest'])).toBe('npm run one')
+    expect(commandFor('t/b.test.mjs', scripts, [])).toBe('node --test t/b.test.mjs')
+    expect(commandFor('t/b.test.mjs', {}, ['jest', 'vitest'])).toBe('npx vitest run t/b.test.mjs')
+    expect(commandFor('t/b.test.mjs', {}, [])).toBe(undefined)
+    expect([commandFor('pay/pay_test.go', {}, []), commandFor('tests/test_x.py', {}, [])]).toEqual(['go test ./pay', 'pytest tests/test_x.py'])
   })
 })

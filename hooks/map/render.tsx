@@ -151,6 +151,7 @@ export const plainText = (view: View): string[] => {
     map.title,
     ...map.boxes.map(box => plainRow(map, box, view)),
     ...(view.board ? [boardLine(view.board)] : []),
+    ...(view.failure ? [view.failure] : []),
     ...(map.steps ?? []).map((s, i) => `${i + 1}. ${name(s.from)} → ${name(s.to)}: ${s.label}`),
   ]
 }
@@ -262,6 +263,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       </Row>
       {board && board.steps.length > 0 && <Text>{boardLine(board)}</Text>}
       {view.running && <Text dimColor>{`Running: ${view.running}`}</Text>}
+      {view.failure && <Text color={ORANGE}>{view.failure}</Text>}
       {view.run && <Text dimColor>{runLine(map, view.run)}</Text>}
       {stray && <Text dimColor>{`Also ${stray.kind === 'done' ? 'touched' : stray.kind}: ${stray.path}`}</Text>}
       {review?.pull?.isUnread && (
@@ -325,7 +327,7 @@ export const stepLine = (map: WayMap, step: Step, i: number): string => {
 
 /** Rows the words about a box need at most, so the pane opens tall enough. */
 export const footerRows = (view: View, columns: number): number =>
-  (view.run && view.map ? wrapped(runLine(view.map, view.run), columns).length : view.running ? 1 : 0) +
+  (view.run && view.map ? wrapped(runLine(view.map, view.run), columns).length : view.failure ? wrapped(view.failure, columns).length : view.running ? 1 : 0) +
   Math.max(0, ...(view.board?.steps ?? []).map((_, at) => wrapped(boardLine({ ...view.board!, at }), columns).length)) +
   Math.max(
     2,

@@ -42,6 +42,8 @@ Claude draws a map of that part alone, and `b` takes you back up. The top line s
 
 With a map open, Wayfence runs that command once and marks the boxes: `ran 5×`, `ran` or `not run`. For the selected box it also says which arrows were taken. It works with Jest, Vitest, Node's own test runner, Mocha, Go and pytest (with pytest-cov). A box without a mark could not be recorded. The report goes to a temporary folder, not into your repo.
 
+Not sure which test? `/map run` alone names up to three that mention code on the open map, written the way your project runs them. A tool your project does not have is not downloaded. When a run fails before it reaches the code, nothing is marked and the map says why.
+
 **Show what a branch changes.** `/map pr`
 
 One map of the branch for whoever reviews it. Git says which files changed, and Claude groups them: a box is a part of the system, so 70 files still make a small map. Tests, renames and lockfiles go below it, and a file that Claude left out is named as "Not on the map".
@@ -57,6 +59,7 @@ The same map, with each box that will change marked `change` or `new` and its ex
 | `/map [question]` | Draw a map, or reopen the last one |
 | `/map board <question>` | Explain it step by step |
 | `/map run <test command>` | Show which boxes a test run went through |
+| `/map run` | Name the tests that fit the open map |
 | `/map list`, `/map open 2` | The maps kept for this folder |
 | `/map pr` | Map what this branch changes |
 | `/map pr copy`, `/map pr post` | Copy that map as text, or put it in the pull request |
