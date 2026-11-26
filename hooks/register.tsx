@@ -640,6 +640,9 @@ async function approve($: EngineInterface): Promise<void> {
   )
 }
 
+/** Claude reads the answer of `/fence off` too. */
+const NO_YES = 'That is not a yes to anything kept out before.'
+
 async function lift($: EngineInterface, isDone: boolean): Promise<string> {
   const root = await rootOf($)
   const old = await readRecord($, root)
@@ -653,8 +656,8 @@ async function lift($: EngineInterface, isDone: boolean): Promise<string> {
   await keep($)
 
   return isDone
-    ? `"${plan.name}" is done and the fence is off.`
-    : 'The fence is off. Claude can edit any file. /fence on puts it back.'
+    ? `"${plan.name}" is done and the fence is off. ${NO_YES}`
+    : `The fence is off, so Wayfence stops no more edits. ${NO_YES} /fence on puts it back.`
 }
 
 async function raise($: EngineInterface): Promise<string> {

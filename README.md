@@ -109,7 +109,7 @@ Some changes are still found only afterwards: new files that git does not ignore
 Wayfence puts nothing in your repo, so there is nothing to commit or ignore. It keeps the approved plan itself, in Claude Code's plugin storage on your computer.
 
 - Each working folder has one plan. Approving a new one replaces it for good. Use git worktrees for two tasks at once.
-- The fence stays on after `/clear`, in new sessions, and when you switch branches or undo the work. `/fence off` or `/fence done` lifts it.
+- The fence stays on after `/clear`, in new sessions, and when you switch branches or undo the work. `/fence off` or `/fence done` lifts it. Claude is told that this is not a yes to what you kept out before; ask for that change if you want it after all.
 
 ## When commands are only checked afterwards
 

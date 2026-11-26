@@ -263,6 +263,7 @@ async function settle(
       note:
         `Outside the approved plan. The person had ${list(done) || 'nothing'} put back.` +
         (rest.length > 0 ? ` These could not be put back: ${list(rest)}.` : '') +
+        STANDS +
         ' Find another way inside the plan.',
     }
   }
@@ -297,6 +298,9 @@ export const preview = (e: Record<string, unknown>): string => {
   return all.slice(0, 24).join('\n') + (all.length > 24 ? `\n(${all.length - 24} more lines)` : '')
 }
 
+/** Lifting the fence is about the next task. Claude has taken it as a yes to what was refused before. */
+const STANDS = ' This holds also when the fence is off: do not make this change later unless the person asks for it.'
+
 const refusal = (record: FenceRecord, path: string, answer: string | undefined): string =>
   `Wayfence stopped this: ${path} is outside the approved plan "${record.plan.name}"` +
   (answer === KEEP_OUT
@@ -304,6 +308,7 @@ const refusal = (record: FenceRecord, path: string, answer: string | undefined):
     : answer === undefined
       ? ', and nobody said yes.'
       : `. The person said: ${answer}`) +
+  (answer === KEEP_OUT || answer === undefined ? STANDS : '') +
   ` Find another way that changes only: ${list(planFiles(record.plan), 20)}.` +
   ' If the plan itself is wrong, say so and offer a new one.'
 

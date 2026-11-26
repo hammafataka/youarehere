@@ -227,15 +227,27 @@ describe('edits', () => {
     expect((await edit($, 'src/auth.ts')).deny).toBe(undefined)
     expect(w.asked.length).toBe(2)
   })
+  test('a no is told to Claude as one that outlasts the fence', async ($, on) => {
+    const w = world(on, { answers: ['Keep it out', 'Put it back', 'Later, first the tests'] })
+    const stands = /also when the fence is off[^]*unless the person asks for it/
+    expect((await edit($, 'src/other.ts')).deny).toMatch(stands)
+    expect((await bash($, 'echo x > src/other.ts')).deny).toMatch(stands)
+    // Their own words say how long they hold.
+    expect((await edit($, 'src/other.ts')).deny).not.toMatch(stands)
+    // And nobody there is a no as well.
+    expect((await edit($, 'src/other.ts')).deny).toMatch(stands)
+    expect(w.files['src/other.ts']).toBe('o')
+  })
   test('/fence off, on and done change only what Wayfence remembers', async ($, on) => {
     const w = world(on)
     const fence = async (args: string) => ((await $.command.run({ command: 'fence', args } as never)) as { text?: string }).text ?? ''
     expect(await fence('status')).toMatch(/on for "login"[^]*src\/auth\.ts/)
-    await fence('off')
+    // Claude reads this answer too, so it must not sound like a yes.
+    expect(await fence('off')).toMatch(/fence is off[^]*not a yes to anything kept out/)
     expect((await edit($, 'src/other.ts')).deny).toBe(undefined)
     await fence('on')
     expect((await edit($, 'src/other.ts')).deny).toMatch(/outside the approved plan/)
-    expect(await fence('done')).toMatch(/done and the fence is off/)
+    expect(await fence('done')).toMatch(/done and the fence is off[^]*not a yes to anything kept out/)
     expect(kept(w).plan.state).toBe('done')
     expect(await fence('on')).toMatch(/no approved plan/)
     expect(Object.keys(w.files)).toEqual(['src/auth.ts', 'src/other.ts'])
