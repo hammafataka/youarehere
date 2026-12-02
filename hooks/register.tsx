@@ -12,7 +12,7 @@ import { openingFor } from './map/editor'
 import { keepView, keptView } from './map/keep'
 import { atRest, namedIn, withTouch } from './map/touch'
 import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, runLine, type Acts } from './map/render'
-import { MOST_WORDS, moved as walked, stepOf, withStep } from './map/board'
+import { boxesOf, chosen, goTo, MOST_WORDS, stepOf, walked, withStep } from './map/board'
 import { listText, partOf, placeIn, readPlace, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
 import { layoutSteps } from './map/sequence'
 import { approved, inRepo, parsePlan, recordOf, type RawPlan } from './plan/approve'
@@ -419,6 +419,18 @@ async function drawMap($: EngineInterface, raw: RawMap & RawReview & { inside?: 
   return { result: `${summary(map)}. The person sees it${isPlaced ? '' : ' with /map'}.` }
 }
 
+/** Brings the step the person looks at into view: all of it where it fits, else its first box. The keyboard goes there if the map has it. */
+async function reveal($: EngineInterface, { map, board }: View): Promise<void> {
+  if (!map || !board) return
+  const ids = boxesOf(map, board, stepOf(board))
+  try {
+    if (ids[0] !== undefined) await $.ui.focus({ requestId: PANE, key: boxKey(ids[0]) })
+    for (const id of new Set([ids.at(-1), ids[0]])) if (id !== undefined) await $.ui.scroll({ in: PANE, to: { key: boxKey(id) } })
+  } catch (error) {
+    $.ui.log(`the map did not scroll: ${String(error)}`, { to: 'debug' })
+  }
+}
+
 /** One step on the whiteboard: what it adds goes on top of the steps before it. */
 async function drawStep($: EngineInterface, raw: RawMap, say: string): Promise<ToolCallResult> {
   const root = await rootOf($)
@@ -429,22 +441,25 @@ async function drawStep($: EngineInterface, raw: RawMap, say: string): Promise<T
   if ('errors' in parsed) return failed(parsed.errors)
   const sources = await sourcesOf($, root, savedPaths(parsed.map))
   const { map, prints } = staleBoxes(checkMap(inRepo(parsed.map, root), sources), sources, {})
-  const board: Board = {
-    ...(old ? before.board : {}),
-    steps: [...(old ? before.board!.steps : []), { words: cut(say.replace(/\s+/g, ' '), MOST_WORDS), boxes: map.boxes.length, arrows: map.arrows.length }],
-  }
+  const steps: Board['steps'] = [...(old ? before.board!.steps : []), { words: cut(say.replace(/\s+/g, ' '), MOST_WORDS), boxes: map.boxes.length, arrows: map.arrows.length }]
   const added = map.boxes.slice(old?.boxes.length ?? 0)
-  // Somebody who went back to an earlier step stays there.
-  const selected = board.at === undefined ? (added[0]?.id ?? before.selected) : before.selected
-  const view = await update($, viewAtom, () => ({ map, board, ...(selected === undefined ? {} : { selected }) }))
-  await saveMap($, { id: map.id, root, at: now, map, prints, board: { steps: board.steps } })
+  const view = await update($, viewAtom, now => {
+    // Somebody who went back to an earlier step stays there, also if that was while this one was checked.
+    const at = old && now.map?.id === old.id ? now.board?.at : undefined
+    const board: Board = { steps, ...(at === undefined ? {} : { at }) }
+    const selected = at === undefined ? boxesOf(map, board, stepOf(board))[0] : now.selected
+
+    return { map, board, ...(selected === undefined ? {} : { selected }) }
+  })
+  await saveMap($, { id: map.id, root, at: now, map, prints, board: { steps } })
   await update($, touchesAtom, () => [])
   const isPlaced = await openPane($, view, false)
+  if (isPlaced && view.board?.at === undefined) await reveal($, view)
   if (!isPlaced && !old) $.ui.toast('The board is ready. Type /map to see it.')
   const guesses = added.filter(box => box.status === 'guess').map(box => box.label)
 
   return {
-    result: `Step ${board.steps.length} is on the board${isPlaced ? '' : ', seen with /map'}.${guesses.length > 0 ? ` Shown as a guess: ${guesses.join(', ')}.` : ''} Go on with the next step, or stop when all is explained.`,
+    result: `Step ${steps.length} is on the board${isPlaced ? '' : ', seen with /map'}.${guesses.length > 0 ? ` Shown as a guess: ${guesses.join(', ')}.` : ''} Go on with the next step, or stop when all is explained.`,
   }
 }
 
@@ -725,7 +740,6 @@ const REVIEW_WORDS = ({ base, from, head, files }: Branch) =>
 const PLAN_WORDS = (task: string) =>
   `${task}\n\nDo not edit anything yet. Read the code, then propose a plan with the Wayfence tool mcp__wayfence__propose_plan (find it with ToolSearch), and wait until I approve it.`
 
-const chosen = (view: View) => view.map?.boxes.find(one => one.id === view.selected) ?? view.map?.boxes[0]
 
 const about = (view: View, root: string): string => {
   const box = chosen(view)
@@ -739,7 +753,7 @@ const about = (view: View, root: string): string => {
 function actsFor($: EngineInterface): Acts {
   return {
   select: async id => {
-    await update($, viewAtom, view => ({ ...view, selected: id }))
+    await update($, viewAtom, view => goTo(view, id))
     // A click presses a box without moving the keyboard to it, so the bar would stay behind.
     await $.ui.focus({ requestId: PANE, key: boxKey(id) })
   },
@@ -811,16 +825,9 @@ function actsFor($: EngineInterface): Acts {
     await $.ui.focus({ requestId: PANE, key: boxKey(last.box) })
   },
   walk: async by => {
-    const { board, map } = await read($, viewAtom)
-    if (!board || !map) return
-    const next = walked(board, by)
-    const at = stepOf(next)
-    // The first box of that step, or where it brought none the last one before it.
-    const from = at === 0 ? 0 : board.steps[at - 1]!.boxes
-    const box = map.boxes[Math.min(from, board.steps[at]!.boxes - 1)]
-    await update($, viewAtom, view => ({ ...view, board: next, ...(box ? { selected: box.id } : {}) }))
+    const view = await update($, viewAtom, now => walked(now, by))
     await keep($)
-    if (box) await $.ui.focus({ requestId: PANE, key: boxKey(box.id) })
+    await reveal($, view)
   },
   copy: async () => $.ui.toast((await copyReview($)).startsWith('Copied') ? 'Copied as Markdown.' : 'This terminal has no clipboard. /map pr copy prints the text.'),
   post: async () => {
@@ -839,7 +846,7 @@ async function editorOf($: EngineInterface): Promise<string> {
 
 async function openFile($: EngineInterface): Promise<void> {
   const view = await read($, viewAtom)
-  const box = view.map?.boxes.find(one => one.id === view.selected) ?? view.map?.boxes[0]
+  const box = chosen(view)
   const isSure = box?.status === 'checked' && box.ref !== undefined
   const file = isSure ? box.ref?.path : box?.files[0]
   const root = await rootOf($)
@@ -1070,8 +1077,9 @@ export const register: Register = (on, options) => {
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
     const moved = await next(e)
     const id = idOfKey(e.element)
+    // The box that is selected already may be there for a step that brought no box of its own.
     if (moved.deny === undefined && id !== undefined && id !== shown.selected)
-      await update($, viewAtom, view => ({ ...view, selected: id }))
+      await update($, viewAtom, view => (chosen(view)?.id === id ? view : goTo(view, id)))
 
     return moved
   })
@@ -1100,7 +1108,7 @@ export const register: Register = (on, options) => {
     const record = await readRecord($, await rootOf($)).catch(() => undefined)
     const columns = e.props.bodyColumns
     const order = orderOf(view, columns)
-    const selected = view.selected !== undefined && order.includes(view.selected) ? view.selected : view.map?.boxes[0]?.id
+    const selected = chosen(view)?.id
     shown = { order, ...(selected === undefined ? {} : { selected }), isSaying: view.mode === 'say' }
     const ui = $.ui.resolve(e)
 

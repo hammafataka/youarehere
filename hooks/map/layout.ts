@@ -6,9 +6,13 @@ import { cells, cut } from './width'
 export const BAR = 1
 const SIDE_BY_SIDE = 3
 const MIN_WIDTH = 13
+/** On a board, where `● step 12` stands in the border. */
+const MIN_IN_ORDER = 17
 /** The longest and the shortest that a row of text in a box is cut to. */
 const MOST = 28
 const LEAST = 9
+/** How far beside the middle of a box the arrows that climb to it end: the first that keeps all arrows apart. */
+const CLIMBS = [3, -3, 5, -5, 2, -2]
 /** Rounds of pulling each box towards those it is joined to. */
 const ROUNDS = 24
 
@@ -29,6 +33,8 @@ export type Layout = {
   boxes: Placed[]
   /** One string per row, the arrows alone. */
   lines: string[]
+  /** Which arrows, by their place in the map, are drawn in a cell: row * width + column. */
+  owners: ReadonlyMap<number, readonly number[]>
   /** Places where two arrows had to share a line, so one cannot tell them apart. */
   tangles: number
 }
@@ -80,7 +86,7 @@ type Item = { half: number; at: number; box?: { box: Box; rows: string[] }; join
 /** The arrows that leave one place in a gap; they share a line until they part. */
 type Group = { start: number; ends: number[]; track: number }
 
-const oddHalf = (rows: readonly string[]) => (Math.max(MIN_WIDTH, Math.max(...rows.map(cells)) + 4) | 1) >> 1
+const oddHalf = (rows: readonly string[], least = MIN_WIDTH) => (Math.max(least, Math.max(...rows.map(cells)) + 4) | 1) >> 1
 
 const roomBetween = (a: Item, b: Item) => a.half + b.half + 1 + (a.box && b.box ? SIDE_BY_SIDE : 2)
 
@@ -132,16 +138,66 @@ const giveTracks = (groups: readonly Group[]) => {
   for (const group of turning) give(group, [])
 }
 
+type Point = { x: number; y: number }
+
 /**
- * The map laid out top to bottom in at most `columns`. `undefined` means it
- * does not fit, and the caller shows the list. Everything gets its place; only
- * the first `shown` of each are drawn, so what is there does not move as more comes.
+ * Boxes in the order they came, left to right and row by row, as many as fit whole in `room`.
+ * One that is joined to a box of the row opens the next, as arrows run between rows.
+ */
+const inRows = (map: WayMap, columns: number, room: number, foot: (box: Box, max: number) => string): Map<string, Point> => {
+  const rows: { boxes: Box[]; width: number }[] = []
+  for (const box of map.boxes) {
+    const row = rows.at(-1)
+    const width = 2 * oddHalf([...labelRows(box.label, MOST), foot(box, MOST)], MIN_IN_ORDER) + 1
+    const isJoined = row?.boxes.some(one => map.arrows.some(({ from, to }) => (from === one.id && to === box.id) || (to === one.id && from === box.id)))
+    if (!row || isJoined || row.width + SIDE_BY_SIDE + width > room) rows.push({ boxes: [box], width: BAR + width })
+    else {
+      row.boxes.push(box)
+      row.width += SIDE_BY_SIDE + width
+    }
+  }
+
+  return new Map(rows.flatMap(({ boxes }, y) => boxes.map((box, i) => [box.id, { x: ((i + 0.5) / boxes.length) * columns, y }] as const)))
+}
+
+/**
+ * The map laid out top to bottom in at most `columns`: along its arrows, or
+ * `inOrder` as its boxes came. `undefined` means it does not fit, and the caller
+ * shows the list.
  */
 export const layoutMap = (
   map: WayMap,
   columns: number,
   foot: (box: Box, max: number) => string = whereOf,
-  shown: { boxes: number; arrows: number } = { boxes: Infinity, arrows: Infinity },
+  inOrder = false,
+): Layout | undefined => {
+  if (!inOrder) return untangled(map, columns, foot)
+  // Arrows on their way past need room too: where a row has none left, it takes fewer boxes.
+  return fewestTangles([columns, columns * 0.7, 0], room => untangled(map, columns, foot, inRows(map, columns, room, foot)))
+}
+
+/** The first drawing with all arrows apart, else the one that comes nearest. */
+const fewestTangles = <T>(ways: readonly T[], draw: (way: T) => Layout | undefined): Layout | undefined => {
+  let best: Layout | undefined
+  for (const way of ways) {
+    const drawn = draw(way)
+    if (drawn && (!best || drawn.tangles < best.tangles)) best = drawn
+    if (best?.tangles === 0) break
+  }
+
+  return best
+}
+
+// Two arrows that change columns in one gap can block each other. Another start for those that climb frees them.
+const untangled = (map: WayMap, columns: number, foot: (box: Box, max: number) => string, rows?: ReadonlyMap<string, Point>) =>
+  fewestTangles(CLIMBS, climb => placeMap(map, columns, foot, climb, rows))
+
+const placeMap = (
+  map: WayMap,
+  columns: number,
+  foot: (box: Box, max: number) => string,
+  climb: number,
+  rows?: ReadonlyMap<string, Point>,
 ): Layout | undefined => {
   // dagre picks the ranks and the order in each. The columns are ours, so that
   // a rank can use the whole width, and so are the rows between the ranks.
@@ -155,14 +211,15 @@ export const layoutMap = (
     graph.setEdge(arrow.from, arrow.to, {}, String(index))
     drawn.push({ arrow, index })
   })
-  dagre(graph)
+  if (!rows) dagre(graph)
+  const placeOf = (id: string): Point => rows?.get(id) ?? graph.node(id)
 
-  const levels = [...new Set(map.boxes.map(box => graph.node(box.id).y))].sort((a, b) => a - b)
-  const rankOf = (id: string) => levels.indexOf(graph.node(id).y)
+  const levels = [...new Set(map.boxes.map(box => placeOf(box.id).y))].sort((a, b) => a - b)
+  const rankOf = (id: string) => levels.indexOf(placeOf(id).y)
   const ranks: Item[][] = levels.map(() => [])
   const items = new Map<string, Item>()
   for (const box of map.boxes) {
-    const item: Item = { half: 0, at: graph.node(box.id).x, box: { box, rows: [] }, joined: [] }
+    const item: Item = { half: 0, at: placeOf(box.id).x, box: { box, rows: [] }, joined: [] }
     items.set(box.id, item)
     ranks[rankOf(box.id)]!.push(item)
   }
@@ -170,7 +227,7 @@ export const layoutMap = (
     const isBack = rankOf(arrow.from) > rankOf(arrow.to)
     const [upper, lower] = isBack ? [arrow.to, arrow.from] : [arrow.from, arrow.to]
     const [top, bottom] = [rankOf(upper), rankOf(lower)]
-    const points = [...graph.edge(arrow.from, arrow.to, String(index)).points].sort((a, b) => a.y - b.y)
+    const points: Point[] = (rows ? [placeOf(upper), placeOf(lower)] : [...graph.edge(arrow.from, arrow.to, String(index)).points]).sort((a, b) => a.y - b.y)
     const stops: Item[] = [items.get(upper)!]
     for (let rank = top + 1; rank < bottom; rank++) {
       const y = levels[rank]!
@@ -187,7 +244,7 @@ export const layoutMap = (
       stops[i]!.joined.push(stop)
     })
 
-    return { arrow, isBack, upper, top, bottom, stops, start: 0, end: 0 }
+    return { arrow, index, isBack, upper, top, bottom, stops, start: 0, end: 0 }
   })
   for (const rank of ranks) {
     rank.sort((a, b) => a.at - b.at)
@@ -197,7 +254,7 @@ export const layoutMap = (
         if (!item.box) continue
         const { box } = item.box
         item.box.rows = [...labelRows(box.label, max), foot(box, max)]
-        item.half = oddHalf(item.box.rows)
+        item.half = oddHalf(item.box.rows, rows ? MIN_IN_ORDER : MIN_WIDTH)
       }
       if (widthOf(rank) <= columns) break
     }
@@ -223,7 +280,7 @@ export const layoutMap = (
   })
 
   // An arrow that climbs leaves room for the ones going down.
-  for (const path of paths) path.start = path.stops[0]!.at + (path.isBack ? 3 : 0)
+  for (const path of paths) path.start = path.stops[0]!.at + (path.isBack ? climb : 0)
   const fromOf = (path: (typeof paths)[number], k: number) => (k === 0 ? path.start : path.stops[k]!.at)
   // Each arrow gets its own place on the top border of the box it runs into.
   for (const item of items.values()) {
@@ -273,21 +330,19 @@ export const layoutMap = (
   const width = 1 + Math.max(...ranks.flat().map(item => item.at + item.half), ...paths.flatMap(path => [path.start, path.end]))
 
   // Each group is inked on its own, so that a crossing is not taken for a join.
-  const inks = new Map<string, Map<number, { bits: number; isSolid: boolean }>>()
+  type Ink = { bits: number; isSolid: boolean; arrows: number[] }
+  const inks = new Map<string, Map<number, Ink>>()
   const heads = new Map<number, string>()
-  const drawnBoxes = new Set(map.boxes.slice(0, shown.boxes).map(box => box.id))
-  const drawnArrows = new Set(map.arrows.slice(0, shown.arrows))
   for (const path of paths) {
-    if (!drawnArrows.has(path.arrow)) continue
     const isSolid = path.arrow.status === 'checked'
     for (let k = 0; k < path.stops.length - 1; k++) {
       const rank = path.top + k
       const key = groupOf(path, k)
-      const ink = inks.get(`${rank} ${key}`) ?? new Map<number, { bits: number; isSolid: boolean }>()
+      const ink = inks.get(`${rank} ${key}`) ?? new Map<number, Ink>()
       inks.set(`${rank} ${key}`, ink)
       const mark = (row: number, x: number, bits: number) => {
         const old = ink.get(row * width + x)
-        ink.set(row * width + x, { bits: (old?.bits ?? 0) | bits, isSolid: isSolid || (old?.isSolid ?? false) })
+        ink.set(row * width + x, { bits: (old?.bits ?? 0) | bits, isSolid: isSolid || (old?.isSolid ?? false), arrows: [...new Set([...(old?.arrows ?? []), path.index])] })
       }
       const [from, to] = [fromOf(path, k), toOf(path, k)]
       const first = tops[rank]! + tall[rank]! - 1
@@ -309,9 +364,10 @@ export const layoutMap = (
 
   const sheet = Array.from({ length: height }, () => new Array<string>(width).fill(' '))
   const seen = new Map<number, number>()
+  const owners = new Map<number, readonly number[]>()
   let tangles = 0
   for (const ink of inks.values())
-    for (const [cell, { bits, isSolid }] of ink) {
+    for (const [cell, { bits, isSolid, arrows }] of ink) {
       const under = seen.get(cell)
       seen.set(cell, bits)
       if (under !== undefined) {
@@ -320,6 +376,7 @@ export const layoutMap = (
         // The one going down is drawn whole, the other passes behind it.
         else if (under === (UP | DOWN)) continue
       }
+      owners.set(cell, arrows)
       const glyph = GLYPHS[bits] ?? ' '
       sheet[Math.floor(cell / width)]![cell % width] = isSolid ? glyph : glyph === '│' ? '╎' : glyph === '─' ? '╌' : glyph
     }
@@ -327,9 +384,9 @@ export const layoutMap = (
 
   const boxes = ranks.flatMap((rank, r) =>
     rank.flatMap(({ at, half, box }) =>
-      box && drawnBoxes.has(box.box.id) ? [{ box: box.box, rows: box.rows, x: at - half, y: tops[r]!, width: 2 * half + 1 }] : [],
+      box ? [{ box: box.box, rows: box.rows, x: at - half, y: tops[r]!, width: 2 * half + 1 }] : [],
     ),
   )
 
-  return { width, height, boxes, lines: sheet.map(row => row.join('').trimEnd()), tangles }
+  return { width, height, boxes, lines: sheet.map(row => row.join('').trimEnd()), owners, tangles }
 }

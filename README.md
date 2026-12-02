@@ -26,7 +26,9 @@ In JavaScript, TypeScript, Python, Java, Go, Rust, C, C++ and PHP it reads the c
 
 **Have it explained step by step.** `/map board how does login work`
 
-Claude explains in short steps, and the map grows with each one. `n` and `p` walk through the steps afterwards, each with its sentence.
+Claude explains in short steps, and the map grows with each one. The boxes stand in the order of the steps, from left to right and then down, so some arrows point up.
+
+One step at a time stands out, marked `●` with its arrows, and the rest is dimmed. The panel below says what that step is about. `n` and `p` go to the next and the previous step, and moving to a box goes to the step it came with. A mouse click does the same in Claude Code's fullscreen display; in the normal one only the keys work. If you look back while Claude still explains, you stay where you are; go to the last step to follow along again.
 
 **Come back to a map.** `/map`, `/map list`, `/map open 2`
 

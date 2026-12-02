@@ -1,4 +1,4 @@
-import type { Board, View, WayMap } from '../../types'
+import type { Board, Box, View, WayMap } from '../../types'
 import type { RawMap } from './check'
 
 export const MOST_WORDS = 400
@@ -19,24 +19,53 @@ export const withStep = (old: WayMap | undefined, raw: RawMap): RawMap => {
 
 const lastOf = (board: Board) => board.steps.length - 1
 
-/** The step on screen, from 0. */
+/** The step the person looks at, from 0. */
 export const stepOf = (board: Board): number => Math.min(board.at ?? lastOf(board), lastOf(board))
-
-/** How much of the map is on screen. */
-export const shownOf = ({ board }: Pick<View, 'board'>) => board?.steps[stepOf(board)]
 
 /** The step a box came with, from 0. */
 export const cameWith = (board: Board, box: number): number => board.steps.findIndex(step => box < step.boxes)
 
-export const moved = (board: Board, by: number): Board => {
-  const at = Math.max(0, stepOf(board) + by)
+/** Looks at one step. Who looks at the last one goes along with those that come. */
+export const lookAt = (board: Board, step: number): Board => {
+  const at = Math.max(0, step)
 
   return { steps: board.steps, ...(at >= lastOf(board) ? {} : { at }) }
 }
 
-/** The map as it was at the step on screen. */
-export const mapAt = ({ map, board }: Pick<View, 'map' | 'board'>): WayMap | undefined => {
-  const shown = shownOf({ ...(board ? { board } : {}) })
+/** What a step brought: the place of the first, and the place after the last. */
+export const broughtBy = (board: Board, step: number, what: 'boxes' | 'arrows'): [number, number] => [
+  board.steps[step - 1]?.[what] ?? 0,
+  board.steps[step]?.[what] ?? 0,
+]
 
-  return map && shown ? { ...map, boxes: map.boxes.slice(0, shown.boxes), arrows: map.arrows.slice(0, shown.arrows) } : map
+/** The boxes a step is about: its own, else those its arrows join, else the last one drawn before it. */
+export const boxesOf = (map: WayMap, board: Board, step: number): string[] => {
+  const [from, to] = broughtBy(board, step, 'boxes')
+  if (to > from) return map.boxes.slice(from, to).map(box => box.id)
+  const joined = map.arrows.slice(...broughtBy(board, step, 'arrows')).flatMap(arrow => [arrow.from, arrow.to])
+
+  return joined.length > 0 ? [...new Set(joined)] : map.boxes.slice(Math.max(0, to - 1), to).map(box => box.id)
+}
+
+/** The box the keys act on. */
+export const chosen = ({ map, board, selected }: Pick<View, 'map' | 'board' | 'selected'>): Box | undefined => {
+  const find = (id: string | undefined) => map?.boxes.find(box => box.id === id)
+
+  return find(selected) ?? (map && board ? find(boxesOf(map, board, stepOf(board))[0]) : undefined) ?? map?.boxes[0]
+}
+
+/** Goes to a box, and on a board to the step it came with. */
+export const goTo = (view: View, id: string): View => {
+  const at = view.board && view.map ? cameWith(view.board, view.map.boxes.findIndex(box => box.id === id)) : -1
+
+  return { ...view, selected: id, ...(view.board && at >= 0 ? { board: lookAt(view.board, at) } : {}) }
+}
+
+/** Goes to the next step or the one before, and to the first box it is about. */
+export const walked = (view: View, by: number): View => {
+  if (!view.board || !view.map) return view
+  const board = lookAt(view.board, stepOf(view.board) + by)
+  const [first] = boxesOf(view.map, board, stepOf(board))
+
+  return { ...view, board, ...(first === undefined ? {} : { selected: first }) }
 }

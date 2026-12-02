@@ -1,7 +1,7 @@
 import type { Elements } from 'claude-code'
 
 import type { Board, Box, Change, Ran, Run, Step, Touch, View, WayMap } from '../../types'
-import { cameWith, mapAt, shownOf, stepOf } from './board'
+import { boxesOf, broughtBy, cameWith, chosen, stepOf } from './board'
 import { staleWords } from './saved'
 import { layoutMap, whereOf, type Layout, type Placed } from './layout'
 import { layoutSteps, wrapped, type Sequence } from './sequence'
@@ -83,11 +83,11 @@ export const activity = (view: View, touches: readonly Touch[]): Map<string, Tou
 }
 
 export const layoutFor = (view: View, columns: number): Layout | undefined =>
-  view.map && !view.map.steps ? layoutMap(view.map, columns, footFor(view), shownOf(view)) : undefined
+  view.map && !view.map.steps ? layoutMap(view.map, columns, footFor(view), view.board !== undefined) : undefined
 
 /** The order that Tab and the arrow keys walk the boxes in. */
 export const orderOf = (view: View, columns: number): string[] =>
-  (layoutFor(view, columns)?.boxes.map(one => one.box) ?? mapAt(view)?.boxes ?? []).map(box => box.id)
+  (layoutFor(view, columns)?.boxes.map(one => one.box) ?? view.map?.boxes ?? []).map(box => box.id)
 
 const edge = (width: number, left: string, right: string, line: string, word: string, ports: readonly number[]) => {
   const row = Array.from({ length: width - 2 }, (_, i) => (ports.includes(i + 1) ? '┬' : line))
@@ -135,22 +135,50 @@ export const runLine = (map: WayMap, run: Run): string => {
   )
 }
 
-/** What was said at the step on screen. */
-const boardLine = (board: Board): string => {
-  const at = stepOf(board)
+/** Beside the step the person looks at, as a colour alone is not enough. */
+const HERE = '●'
+const stepWord = (step: number, isHere: boolean) => (step < 0 ? '' : `${isHere ? `${HERE} ` : ''}step ${step + 1}`)
 
-  return at < 0 ? '' : `Step ${at + 1} of ${board.steps.length}: ${board.steps[at]!.words}`
+/** All that a board says about where the person is: the step, the box, what was said, and where it is in the code. */
+const boardWords = (view: View, board: Board, box: Box) => {
+  const map = view.map!
+  const at = stepOf(board)
+  const isOwn = cameWith(board, map.boxes.indexOf(box)) === at
+  const place = isGuess(view, box) ? GUESS : [whereOf(box, 60), leadsTo(map, box, view)].filter(Boolean).join(' · ')
+
+  return {
+    heading: `${HERE} Step ${at + 1} of ${board.steps.length}${isOwn ? ` · ${box.label}` : ''}`,
+    said: board.steps[at]?.words ?? '',
+    place: isOwn ? place : `${box.label} · ${place}`,
+    stale: staleLine(view, box),
+  }
+}
+
+/** Rows of the panel under a board: those of its longest step, so that the map stays where it is. */
+const panelRows = (view: View, columns: number): number => {
+  const { map, board } = view
+  if (!map || !board) return 0
+  const tall = board.steps.flatMap((_, at) =>
+    boxesOf(map, board, at).map(id => {
+      const words = boardWords(view, { ...board, at }, map.boxes.find(box => box.id === id)!)
+
+      return Object.values(words).reduce((sum, text) => sum + wrapped(text, columns).length, 0)
+    }),
+  )
+
+  // The line above, and an empty row before the keys.
+  return Math.max(0, ...tall) + 2
 }
 
 export const plainText = (view: View): string[] => {
-  const map = mapAt(view)
+  const { map, board } = view
   if (!map) return ['No map yet.']
   const name = (id: string) => map.boxes.find(b => b.id === id)?.label ?? id
 
   return [
     map.title,
-    ...map.boxes.map(box => plainRow(map, box, view)),
-    ...(view.board ? [boardLine(view.board)] : []),
+    ...map.boxes.map((box, i) => (board ? `${stepWord(cameWith(board, i), false)}  ` : '') + plainRow(map, box, view)),
+    ...(board ?? { steps: [] }).steps.map((step, i) => `Step ${i + 1} of ${board!.steps.length}: ${step.words}`),
     ...(view.failure ? [view.failure] : []),
     ...(map.steps ?? []).map((s, i) => `${i + 1}. ${name(s.from)} → ${name(s.to)}: ${s.label}`),
   ]
@@ -162,8 +190,7 @@ const colourOf = (kind: Change['kind'] | undefined, doing: Touch['kind'] | undef
 export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => {
   const { Box: Row, Text, Button, Input } = ui
   const { view, touches, columns } = scene
-  const { plan, review, board } = view
-  const map = mapAt(view)
+  const { plan, review, board, map } = view
   const doing = activity(view, touches)
 
   const stateWord =
@@ -193,29 +220,36 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       </Row>
     )
 
-  const selected = map.boxes.find(box => box.id === view.selected) ?? map.boxes[0]
+  const selected = chosen(view)
   const drawn = scene.isTerminal ? layoutFor(view, columns) : undefined
   const sequence = scene.isTerminal ? layoutSteps(map, columns) : undefined
   const ready = (id: string) => (view.mode === undefined && selected?.id === id ? ({ autoFocus: true } as const) : {})
 
-  /** The step a box came with, from 0. The one on screen is blue. */
+  const here = board ? stepOf(board) : -1
+  /** The step a box came with, from 0. */
   const stepWith = (id: string) => (board ? cameWith(board, map.boxes.findIndex(box => box.id === id)) : -1)
+  /** On a board only the step the person looks at stands out. */
+  const spoken = new Set(board ? boxesOf(map, board, here) : [])
+  const [firstLit, afterLit] = board ? broughtBy(board, here, 'arrows') : [0, 0]
+  const isLit = (arrow: number) => arrow >= firstLit && arrow < afterLit
   const card = (one: Placed, lines: readonly string[]) => {
     const change = changeOf(view, one.box.id)
     const step = stepWith(one.box.id)
     const now = doing.get(one.box.id)
     const stale = view.stale?.[one.box.id]
     const ran = view.run?.boxes[one.box.id]
+    const colour = colourOf(change?.kind, now) ?? (stale ? ORANGE : (board ? step === here : ran?.isRun) ? BLUE : undefined)
+    const isDim = board ? colour === undefined && !spoken.has(one.box.id) : ran?.isRun === false
     const last = [...(lines[one.y + one.rows.length + 1] ?? '')]
     const ports = last.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    const rows = boxRows(one, { top: step >= 0 ? `step ${step + 1}` : wordFor(view, change), bottom: now ?? stale ?? ranWord(ran) }, isGuess(view, one.box), ports)
+    const rows = boxRows(one, { top: step >= 0 ? stepWord(step, step === here) : wordFor(view, change), bottom: now ?? stale ?? ranWord(ran) }, isGuess(view, one.box), ports)
 
     return (
-      <Row position="absolute" top={one.y} left={one.x - 1} width={one.width + 1} height={rows.length}>
+      <Row width={one.width + 1} height={rows.length} flexShrink={0}>
         <Button key={boxKey(one.box.id)} plain label={one.box.label} {...ready(one.box.id)} onPress={() => acts.select(one.box.id)}>
           <Row flexDirection="column">
             {rows.map(row => (
-              <Text color={colourOf(change?.kind, now) ?? (stale ? ORANGE : (board && step === stepOf(board)) || ran?.isRun ? BLUE : undefined)} dimColor={ran?.isRun === false} bold={selected?.id === one.box.id} wrap="truncate-end">
+              <Text color={colour} dimColor={isDim} bold={selected?.id === one.box.id} wrap="truncate-end">
                 {row}
               </Text>
             ))}
@@ -224,16 +258,57 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       </Row>
     )
   }
-  const canvas = (size: Layout | Sequence) => (
-    <Row position="relative" width={size.width} height={size.height}>
-      <Row position="absolute" top={0} left={0} width={size.width} flexDirection="column">
-        {size.lines.map(line => (
-          <Text wrap="truncate-end">{line === '' ? ' ' : line}</Text>
-        ))}
+  /** The arrows of one row from one column to another, those of the step the person looks at in blue. */
+  const arrows = (size: Layout | Sequence, y: number, from: number, to: number) => {
+    const line = (size.lines[y] ?? '').padEnd(to).slice(from, to)
+
+    return (
+      <Text wrap="truncate-end">
+        {board && 'owners' in size
+          ? partsOf(line, x => size.owners.get(y * size.width + from + x)?.some(isLit) ?? false).map(part => (
+            <Text color={part.isLit ? BLUE : undefined} dimColor={!part.isLit}>{part.text}</Text>
+          ))
+          : line}
+      </Text>
+    )
+  }
+  const rowsBetween = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i)
+  /**
+   * Each row of boxes with the arrows that pass between them, and the arrows below it. Nothing lies on top of
+   * anything else: the terminal does not scroll what does, so boxes and arrows would come apart.
+   */
+  const canvas = (size: Layout | Sequence) => {
+    const tops = [...new Set(size.boxes.map(one => one.y))].sort((a, b) => a - b)
+    const beside = (top: number, tall: number, from: number, to: number) =>
+      to > from && (
+        <Row flexDirection="column" width={to - from} flexShrink={0}>
+          {rowsBetween(top, top + tall).map(y => arrows(size, y, from, to))}
+        </Row>
+      )
+
+    return (
+      <Row flexDirection="column" width={size.width} flexShrink={0}>
+        {tops.flatMap((top, i) => {
+          const row = size.boxes.filter(one => one.y === top).sort((a, b) => a.x - b.x)
+          const tall = Math.max(...row.map(one => one.rows.length + 2))
+          let x = 0
+
+          return [
+            <Row flexDirection="row" height={tall} flexShrink={0}>
+              {row.flatMap(one => {
+                const from = x
+                x = one.x + one.width
+
+                return [beside(top, tall, from, one.x - 1), card(one, size.lines)]
+              })}
+              {beside(top, tall, x, size.width)}
+            </Row>,
+            ...rowsBetween(top + tall, tops[i + 1] ?? size.height).map(y => arrows(size, y, 0, size.width)),
+          ]
+        })}
       </Row>
-      {size.boxes.map(one => card(one, size.lines))}
-    </Row>
-  )
+    )
+  }
   const list = () => (
     <Row flexDirection="column">
       {map.boxes.map(box => {
@@ -241,7 +316,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
 
         return (
           <Button key={boxKey(box.id)} plain {...ready(box.id)} onPress={() => acts.select(box.id)}>
-            {cut(plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : view.stale?.[box.id] ? ` ${view.stale[box.id]}` : view.run?.boxes[box.id] ? ` ${ranWord(view.run.boxes[box.id])}` : '')}
+            {cut((board ? `${stepWord(stepWith(box.id), stepWith(box.id) === here)}  ` : '') + plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : view.stale?.[box.id] ? ` ${view.stale[box.id]}` : view.run?.boxes[box.id] ? ` ${ranWord(view.run.boxes[box.id])}` : '')}
           </Button>
         )
       })}
@@ -254,6 +329,12 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const known = new Set(map.boxes.flatMap(box => filesOf(box, view)))
   const stray = touches.filter(touch => !known.has(touch.path)).at(-1)
   const change = selected && changeOf(view, selected.id)
+  const words = board && selected && here >= 0 ? boardWords(view, board, selected) : undefined
+  const next = board && here < board.steps.length - 1 && <Button key="next" plain hotkey="n" onPress={() => acts.walk(1)}>next step</Button>
+  const edit = <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
+  const why = <Button key="why" plain hotkey="w" onPress={() => acts.why()}>why</Button>
+  const open = <Button key="open" plain hotkey="o" onPress={() => acts.open()}>open</Button>
+  const previous = board && here > 0 && <Button key="previous" plain hotkey="p" onPress={() => acts.walk(-1)}>previous step</Button>
 
   return (
     <Row flexDirection="column">
@@ -261,7 +342,6 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       <Row overflowY="scroll" paddingRight={drawn || sequence ? 0 : 1}>
         {sequence ? canvas(sequence) : drawn ? canvas(drawn) : list()}
       </Row>
-      {board && board.steps.length > 0 && <Text>{boardLine(board)}</Text>}
       {view.running && <Text dimColor>{`Running: ${view.running}`}</Text>}
       {view.failure && <Text color={ORANGE}>{view.failure}</Text>}
       {view.run && <Text dimColor>{runLine(map, view.run)}</Text>}
@@ -275,17 +355,22 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       {scene.open.length > 0 && (
         <Text color={ORANGE}>{`Outside the plan, not accepted: ${scene.open.join(', ')}`}</Text>
       )}
-      {selected && (
+      {words && (
+        <Row flexDirection="column" height={panelRows(view, columns)} flexShrink={0}>
+          <Text dimColor wrap="truncate-end">{'─'.repeat(columns)}</Text>
+          <Text bold color={BLUE}>{words.heading}</Text>
+          <Text>{words.said}</Text>
+          <Text dimColor>{words.place}</Text>
+          {words.stale !== '' && <Text color={ORANGE}>{words.stale}</Text>}
+        </Row>
+      )}
+      {selected && !words && (
         <Text>
           <Text bold>{selected.label}</Text>
           {` > ${detail(map, selected, change, view)}`}
         </Text>
       )}
-      {selected && view.stale?.[selected.id] && (
-        <Text color={ORANGE}>
-          {view.stale[selected.id] === 'gone' ? 'Its place in the code is gone.' : 'Its code changed since this map was drawn.'}
-        </Text>
-      )}
+      {selected && !words && staleLine(view, selected) !== '' && <Text color={ORANGE}>{staleLine(view, selected)}</Text>}
       {change && <Text dimColor>{change.files.join(', ')}</Text>}
       {view.mode === 'say' && selected ? (
         <Row flexDirection="row">
@@ -300,11 +385,9 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
         </Row>
       ) : (
         <Row flexDirection="row" flexWrap="wrap" columnGap={2}>
-          <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
-          <Button key="why" plain hotkey="w" onPress={() => acts.why()}>why</Button>
-          <Button key="open" plain hotkey="o" onPress={() => acts.open()}>open</Button>
-          {board && stepOf(board) < board.steps.length - 1 && <Button key="next" plain hotkey="n" onPress={() => acts.walk(1)}>next step</Button>}
-          {board && stepOf(board) > 0 && <Button key="previous" plain hotkey="p" onPress={() => acts.walk(-1)}>previous step</Button>}
+          {next}
+          {previous}
+          {board ? [open, why, edit] : [edit, why, open]}
           {!plan && !review && <Button key="zoom" plain hotkey="z" onPress={() => acts.zoom()}>go inside</Button>}
           {view.trail && <Button key="back" plain hotkey="b" onPress={() => acts.back()}>back up</Button>}
           {view.stale && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>update the map</Button>}
@@ -328,8 +411,7 @@ export const stepLine = (map: WayMap, step: Step, i: number): string => {
 /** Rows the words about a box need at most, so the pane opens tall enough. */
 export const footerRows = (view: View, columns: number): number =>
   (view.run && view.map ? wrapped(runLine(view.map, view.run), columns).length : view.failure ? wrapped(view.failure, columns).length : view.running ? 1 : 0) +
-  Math.max(0, ...(view.board?.steps ?? []).map((_, at) => wrapped(boardLine({ ...view.board!, at }), columns).length)) +
-  Math.max(
+  (view.board ? panelRows(view, columns) : Math.max(
     2,
     ...(view.map?.boxes ?? []).map(box => {
       const change = changeOf(view, box.id)
@@ -339,19 +421,45 @@ export const footerRows = (view: View, columns: number): number =>
         (change ? wrapped(change.files.join(', '), columns).length : 0)
       )
     }),
-  )
+  ))
+
+const GUESS = 'a guess: Wayfence could not find this in the code'
+
+const staleLine = ({ stale }: View, box: Box): string => {
+  const how = stale?.[box.id]
+
+  return how === undefined ? '' : how === 'gone' ? 'Its place in the code is gone.' : 'Its code changed since this map was drawn.'
+}
+
+/** A row of arrows cut where it goes from lit to not lit. A gap belongs to what stands before it. */
+const partsOf = (line: string, isLitAt: (x: number) => boolean): { text: string; isLit: boolean }[] => {
+  const parts: { text: string; isLit: boolean }[] = []
+  ;[...line].forEach((glyph, x) => {
+    const last = parts.at(-1)
+    const isLit = glyph === ' ' ? (last?.isLit ?? false) : isLitAt(x)
+    if (last?.isLit === isLit) last.text += glyph
+    else parts.push({ text: glyph, isLit })
+  })
+
+  return parts
+}
 
 /** What the pane says about the selected box: why it changes, else what it leads to. */
 export const detail = (map: WayMap, box: Box, change: Change | undefined, marks: Marks): string => {
   if (change) return change.why
+  if (isGuess(marks, box)) return GUESS
+
+  return leadsTo(map, box, marks) || (box.ref?.path ?? box.files[0] ?? 'nothing more is known')
+}
+
+/** The arrows out of a box, in words. */
+const leadsTo = (map: WayMap, box: Box, marks: Marks): string => {
   const name = (id: string) => map.boxes.find(b => b.id === id)?.label ?? id
-  const out = map.arrows.flatMap((arrow, i) => {
+
+  return map.arrows.flatMap((arrow, i) => {
     if (arrow.from !== box.id) return []
     const isTaken = marks.run?.arrows[i] ?? undefined
 
     return [`${arrow.label ? `${arrow.label} ` : ''}→ ${name(arrow.to)}${isTaken === undefined ? '' : isTaken ? ' (taken)' : ' (not taken)'}`]
-  })
-  if (isGuess(marks, box)) return 'a guess: Wayfence could not find this in the code'
-
-  return out.join(', ') || (box.ref?.path ?? box.files[0] ?? 'nothing more is known')
+  }).join(', ')
 }

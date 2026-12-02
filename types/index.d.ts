@@ -72,7 +72,7 @@ export type Plan = {
 /** A map drawn step by step: what was said at each, and how much of the map was there after it. */
 export type Board = {
   steps: { words: string; boxes: number; arrows: number }[]
-  /** The step the person went back to; without it the last one. */
+  /** The step the person looks at; without it the last one, also when more come. */
   at?: number
 }
 
