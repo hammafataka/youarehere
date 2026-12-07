@@ -166,16 +166,19 @@ export async function savedMaps($: EngineInterface, root: string): Promise<Saved
 }
 
 /** A map that cannot be kept is still drawn, so this only tells. */
-export async function saveMap($: EngineInterface, one: SavedMap): Promise<void> {
+export async function saveMap($: EngineInterface, one: SavedMap): Promise<boolean> {
   try {
     for (let tries = 0; tries < 5; tries++) {
       const held = await $.store.get(KEY, { isVersioned: true })
       const { isSet } = await $.store.set(KEY, keepMaps(Array.isArray(held.value) ? (held.value as SavedMap[]) : [], one), { ifVersion: held.version })
-      if (isSet) return
+      if (isSet) return true
     }
+    $.ui.log('the map could not be saved: others kept writing', { to: 'debug' })
   } catch (error) {
     $.ui.log(`the map could not be saved: ${String(error)}`, { to: 'debug' })
   }
+
+  return false
 }
 
 const DAY = 86_400_000

@@ -69,3 +69,22 @@ export const walked = (view: View, by: number): View => {
 
   return { ...view, board, ...(first === undefined ? {} : { selected: first }) }
 }
+
+/** Where the arrow keys stop: at each box in the order of the steps, and once at a step that brought none. */
+const stopsOf = (map: WayMap, board: Board): { step: number; box: string }[] =>
+  board.steps.flatMap((_, step) => {
+    const [from, to] = broughtBy(board, step, 'boxes')
+
+    return (to > from ? map.boxes.slice(from, to).map(box => box.id) : boxesOf(map, board, step).slice(0, 1)).map(box => ({ step, box }))
+  })
+
+/** Goes one box on or back. At either end the view stays the same one. */
+export const strolled = (view: View, by: 1 | -1): View => {
+  if (!view.board || !view.map) return view
+  const stops = stopsOf(view.map, view.board)
+  const [here, id] = [stepOf(view.board), chosen(view)?.id]
+  const own = stops.findIndex(stop => stop.step === here && stop.box === id)
+  const next = stops[(own < 0 ? stops.findIndex(stop => stop.step === here) : own) + by]
+
+  return next ? { ...view, board: lookAt(view.board, next.step), selected: next.box } : view
+}

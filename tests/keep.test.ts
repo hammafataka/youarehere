@@ -30,6 +30,7 @@ const world = (on: On, rows: Row[] = [], store = new Map<string, unknown>()) => 
   on('tool.register', (_, e) => ({ value: { name: `mcp__wayfence__${(e as { name: string }).name}` } }) as never)
   on('command.register', () => ({ value: undefined }) as never)
   on('ui.status', () => ({ value: undefined }))
+  on('turn.complete', () => ({ text: 'done' }) as never)
   on('ui.log', (_, e) => { w.logs.push(String((e as { text?: unknown }).text)); return { value: undefined } })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.focus', { plugin: '*' } as never, () => ({}) as never)
@@ -92,6 +93,16 @@ describe('what is kept in the conversation', () => {
     w.id = 's2'
     await $.command.run({ command: 'map', args: '' } as never)
     expect(w.rows.length).toBe(2)
+  })
+  test('waiting for the inside of a box is not noted: the next process has the map it was entered from', async ($, on) => {
+    const w = world(on)
+    await draw($)
+    const ui = await mount($)
+    await ui.press({ key: 'zoom' })
+    await $.turn.complete({ answer: 'done', turnId: 't1' } as never)
+    expect((w.rows.at(-1)!.data as Kept).view?.map?.title).toBe('Sign in')
+    expect((w.rows.at(-1)!.data as Kept).view?.trail).toBe(undefined)
+    await ui.unmount()
   })
   test('a note that cannot be kept stops nothing', async ($, on) => {
     const w = world(on)

@@ -140,6 +140,9 @@ export type Kept = {
  */
 export type Touch = { path: string; kind: 'reading' | 'editing' | 'in use' | 'done'; isChanged?: true }
 
+/** Insides that Wayfence's own agent draws beside the conversation. */
+export type Inner = { map: string; todo: string[] }
+
 /** The approved plan the fence follows. Wayfence keeps it outside the repo. */
 export type FenceRecord = {
   plan: Plan
@@ -164,6 +167,10 @@ declare module 'claude-code' {
       open: Shaped<string[]>
       /** The project folder the session's fence belongs to. */
       root: Shaped<string>
+      /** Boxes whose inside is drawn, each as `placeIn` writes it. */
+      insides: Shaped<string[]>
+      /** The drawing of all insides of one map, while it runs. */
+      inner: Shaped<Inner | null>
     }
   }
 }

@@ -26,7 +26,11 @@ export type Acts = {
   zoom: () => Promise<unknown>
   back: () => Promise<unknown>
   walk: (by: number) => Promise<unknown>
+  prepare: () => Promise<unknown>
 }
+
+/** A box that stands for code has an inside that can be drawn. */
+export const hasInside = (box: Box): boolean => box.status === 'checked' && box.files.length > 0
 
 /** Where the person is: the map at the top, then each box they went into. */
 export const wayTo = ({ map, trail = [] }: Pick<View, 'map' | 'trail'>): string => {
@@ -44,6 +48,12 @@ export type Scene = {
   fence?: string
   columns: number
   isTerminal: boolean
+  /** Whether the map has the keyboard. */
+  isFocused: boolean
+  /** Boxes of this map whose inside is drawn already. */
+  ready: ReadonlySet<string>
+  /** How far the drawing of all insides is, while it runs. */
+  preparing?: { done: number; all: number }
 }
 
 export const boxKey = (id: string) => `box:${id}`
@@ -89,20 +99,23 @@ export const layoutFor = (view: View, columns: number): Layout | undefined =>
 export const orderOf = (view: View, columns: number): string[] =>
   (layoutFor(view, columns)?.boxes.map(one => one.box) ?? view.map?.boxes ?? []).map(box => box.id)
 
-const edge = (width: number, left: string, right: string, line: string, word: string, ports: readonly number[]) => {
+const edge = (width: number, left: string, right: string, line: string, word: string, ports: readonly number[], end = '') => {
   const row = Array.from({ length: width - 2 }, (_, i) => (ports.includes(i + 1) ? '┬' : line))
   const title = word === '' ? '' : `${line} ${word} `
 
-  return left + title + row.slice(cells(title)).join('') + right
+  const tail = end === '' ? '' : ` ${end} ${line}`
+  const rest = row.slice(cells(title), row.length - cells(tail)).join('')
+
+  return cells(title) + cells(tail) > width - 2 ? left + title + row.slice(cells(title)).join('') + right : left + title + rest + tail + right
 }
 
 /** A box, border and all. */
-export const boxRows = (one: Placed, words: { top: string; bottom: string }, isLoose: boolean, ports: readonly number[]) => {
+export const boxRows = (one: Placed, words: { top: string; bottom: string; end?: string }, isLoose: boolean, ports: readonly number[]) => {
   const [line, side] = isLoose ? ['╌', '╎'] : ['─', '│']
   const inner = one.width - 4
 
   return [
-    edge(one.width, '┌', '┐', line, words.top, []),
+    edge(one.width, '┌', '┐', line, words.top, [], words.end),
     ...one.rows.map(row => `${side} ${pad(row, inner)} ${side}`),
     edge(one.width, '└', '┘', line, words.bottom, ports),
   ]
@@ -137,6 +150,8 @@ export const runLine = (map: WayMap, run: Run): string => {
 
 /** Beside the step the person looks at, as a colour alone is not enough. */
 const HERE = '●'
+/** On a box that opens at once. */
+const READY = 'ready'
 const stepWord = (step: number, isHere: boolean) => (step < 0 ? '' : `${isHere ? `${HERE} ` : ''}step ${step + 1}`)
 
 /** All that a board says about where the person is: the step, the box, what was said, and where it is in the code. */
@@ -215,7 +230,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
     return (
       <Row flexDirection="column">
         {header}
-        <Text dimColor>{view.waiting ? `Claude is working on: ${view.waiting}` : 'No map yet. Try /map how does login work'}</Text>
+        <Text dimColor>{view.waiting ? `Claude is working on: ${view.waiting}${scene.preparing ? ` (${scene.preparing.done} of ${scene.preparing.all} insides drawn)` : ''}` : 'No map yet. Try /map how does login work'}</Text>
         {view.trail && <Row flexDirection="row"><Button key="back" plain hotkey="b" autoFocus onPress={() => acts.back()}>back up</Button></Row>}
       </Row>
     )
@@ -242,7 +257,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
     const isDim = board ? colour === undefined && !spoken.has(one.box.id) : ran?.isRun === false
     const last = [...(lines[one.y + one.rows.length + 1] ?? '')]
     const ports = last.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    const rows = boxRows(one, { top: step >= 0 ? stepWord(step, step === here) : wordFor(view, change), bottom: now ?? stale ?? ranWord(ran) }, isGuess(view, one.box), ports)
+    const rows = boxRows(one, { top: step >= 0 ? stepWord(step, step === here) : wordFor(view, change), bottom: now ?? stale ?? ranWord(ran), end: scene.ready.has(one.box.id) ? READY : '' }, isGuess(view, one.box), ports)
 
     return (
       <Row width={one.width + 1} height={rows.length} flexShrink={0}>
@@ -316,7 +331,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
 
         return (
           <Button key={boxKey(box.id)} plain {...ready(box.id)} onPress={() => acts.select(box.id)}>
-            {cut((board ? `${stepWord(stepWith(box.id), stepWith(box.id) === here)}  ` : '') + plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : view.stale?.[box.id] ? ` ${view.stale[box.id]}` : view.run?.boxes[box.id] ? ` ${ranWord(view.run.boxes[box.id])}` : '')}
+            {cut((board ? `${stepWord(stepWith(box.id), stepWith(box.id) === here)}  ` : '') + plainRow(map, box, view), Math.max(8, columns - 10)) + (now ? ` ${now}` : view.stale?.[box.id] ? ` ${view.stale[box.id]}` : view.run?.boxes[box.id] ? ` ${ranWord(view.run.boxes[box.id])}` : '') + (scene.ready.has(box.id) ? ` ${READY}` : '')}
           </Button>
         )
       })}
@@ -330,11 +345,15 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const stray = touches.filter(touch => !known.has(touch.path)).at(-1)
   const change = selected && changeOf(view, selected.id)
   const words = board && selected && here >= 0 ? boardWords(view, board, selected) : undefined
-  const next = board && here < board.steps.length - 1 && <Button key="next" plain hotkey="n" onPress={() => acts.walk(1)}>next step</Button>
+  /** The line above the panel fills up as the steps go by. */
+  const gone = board ? Math.round((columns * (here + 1)) / Math.max(1, board.steps.length)) : 0
+  const hint = scene.isFocused ? '↑ ↓ walk through' : 'ctrl+x tab, then ↑ ↓'
+  // The arrow keys walk in the terminal. Elsewhere there are none.
+  const next = !scene.isTerminal && board && here < board.steps.length - 1 && <Button key="next" plain hotkey="n" onPress={() => acts.walk(1)}>next step</Button>
   const edit = <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
   const why = <Button key="why" plain hotkey="w" onPress={() => acts.why()}>why</Button>
   const open = <Button key="open" plain hotkey="o" onPress={() => acts.open()}>open</Button>
-  const previous = board && here > 0 && <Button key="previous" plain hotkey="p" onPress={() => acts.walk(-1)}>previous step</Button>
+  const previous = !scene.isTerminal && board && here > 0 && <Button key="previous" plain hotkey="p" onPress={() => acts.walk(-1)}>previous step</Button>
 
   return (
     <Row flexDirection="column">
@@ -357,8 +376,14 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       )}
       {words && (
         <Row flexDirection="column" height={panelRows(view, columns)} flexShrink={0}>
-          <Text dimColor wrap="truncate-end">{'─'.repeat(columns)}</Text>
-          <Text bold color={BLUE}>{words.heading}</Text>
+          <Text wrap="truncate-end">
+            <Text color={BLUE}>{'━'.repeat(gone)}</Text>
+            <Text dimColor>{'─'.repeat(columns - gone)}</Text>
+          </Text>
+          <Row flexDirection="row" justifyContent="space-between" width={columns}>
+            <Text bold color={BLUE} wrap="truncate-end">{words.heading}</Text>
+            {scene.isTerminal && cells(words.heading) + cells(hint) + 2 <= columns && <Text dimColor>{hint}</Text>}
+          </Row>
           <Text>{words.said}</Text>
           <Text dimColor>{words.place}</Text>
           {words.stale !== '' && <Text color={ORANGE}>{words.stale}</Text>}
@@ -389,6 +414,11 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           {previous}
           {board ? [open, why, edit] : [edit, why, open]}
           {!plan && !review && <Button key="zoom" plain hotkey="z" onPress={() => acts.zoom()}>go inside</Button>}
+          {!plan && !review && (scene.preparing || map.boxes.some(box => hasInside(box) && !scene.ready.has(box.id))) && (
+            <Button key="prepare" plain hotkey="i" onPress={() => acts.prepare()}>
+              {scene.preparing ? `stop drawing insides (${scene.preparing.done} of ${scene.preparing.all})` : 'draw all insides'}
+            </Button>
+          )}
           {view.trail && <Button key="back" plain hotkey="b" onPress={() => acts.back()}>back up</Button>}
           {view.stale && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>update the map</Button>}
           {review && !review.pull && <Button key="copy" plain hotkey="c" onPress={() => acts.copy()}>copy as text</Button>}

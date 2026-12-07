@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, ToolCallResult } from 'claude-code'
+import type { EngineInterface, Register, Timer, ToolCallResult } from 'claude-code'
 
-import type { Board, FenceRecord, FileChange, Plan, Review, Stale, Touch, View, WayMap } from '../types'
+import type { Board, Box, FenceRecord, FileChange, Inner, Plan, Review, Stale, Touch, View, WayMap } from '../types'
 import { dropBlock, rulesFor, runBlocked, SHELLS } from './fence/block'
 import {
   ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, isCaseBlind, LOOKING, placeOf, resetGuard, targetOf, type Notes,
@@ -11,8 +11,8 @@ import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from '
 import { openingFor } from './map/editor'
 import { keepView, keptView } from './map/keep'
 import { atRest, namedIn, withTouch } from './map/touch'
-import { boxKey, drawPane, filesOf, footerRows, idOfKey, isNewBox, layoutFor, orderOf, plainText, runLine, type Acts } from './map/render'
-import { boxesOf, chosen, goTo, MOST_WORDS, stepOf, walked, withStep } from './map/board'
+import { boxKey, drawPane, filesOf, footerRows, hasInside, idOfKey, isNewBox, layoutFor, orderOf, plainText, runLine, type Acts } from './map/render'
+import { boxesOf, chosen, goTo, MOST_WORDS, stepOf, strolled, walked, withStep } from './map/board'
 import { listText, partOf, placeIn, readPlace, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
 import { layoutSteps } from './map/sequence'
 import { approved, inRepo, parsePlan, recordOf, type RawPlan } from './plan/approve'
@@ -38,12 +38,14 @@ const OWN: readonly string[] = ['mcp__wayfence__draw_map', 'mcp__wayfence__propo
 const viewAtom = atom({ plugin: 'wayfence', key: 'view' } as const, {}, { shape: 'view-1' })
 const touchesAtom = atom({ plugin: 'wayfence', key: 'touches' } as const, [], { shape: 'touches-1' })
 const openAtom = atom({ plugin: 'wayfence', key: 'open' } as const, [], { shape: 'open-1' })
+const insidesAtom = atom({ plugin: 'wayfence', key: 'insides' } as const, [], { shape: 'insides-1' })
+const innerAtom = atom({ plugin: 'wayfence', key: 'inner' } as const, null, { shape: 'inner-1' })
 const rootAtom = atom({ plugin: 'wayfence', key: 'root' } as const, '', { shape: 'root-1' })
 
 /** The session's project folder, kept while Claude moves to a worktree. */
 let startRoot = ''
 /** What the last drawing showed: the arrow keys answer from it at once. */
-let shown: { order: string[]; selected?: string; isSaying: boolean } = { order: [], isSaying: false }
+let shown: { view: View; order: string[]; selected?: string; isSaying: boolean } = { view: {}, order: [], isSaying: false }
 /** Whether the pane is open: closing it by hand is remembered with the picture. */
 let isPaneOpen = false
 
@@ -109,6 +111,14 @@ async function touchNamed($: EngineInterface, command: unknown, isReadOnly: bool
   const view = await read($, viewAtom)
   const named = namedIn(command, [...new Set((view.map?.boxes ?? []).flatMap(box => filesOf(box, view)))])
   if (named.length > 0) await drawTouches($, list => withTouch(list, named, isReadOnly ? 'reading' : 'in use'))
+}
+
+let keeping: Timer | undefined
+
+/** For keys that are pressed many times in a row: one note when they rest. */
+function keepSoon($: EngineInterface): void {
+  keeping?.cancel()
+  keeping = $.clock.after(1000, () => keep($))
 }
 
 /** Notes the picture in the conversation, which is all that the next process of this session gets. */
@@ -383,7 +393,7 @@ const failed = (errors: string[]): ToolCallResult => ({
   deny: `Not drawn. Fix these and call again: ${errors.join('; ')}`,
 })
 
-async function drawMap($: EngineInterface, raw: RawMap & RawReview & { inside?: unknown; say?: unknown }): Promise<ToolCallResult> {
+async function drawMap($: EngineInterface, raw: RawMap & RawReview & { inside?: unknown; say?: unknown }, isOurs = false): Promise<ToolCallResult> {
   if (typeof raw.say === 'string' && raw.say.trim() !== '') return drawStep($, raw, raw.say.trim())
   if (Array.isArray(raw.changes) && raw.changes.length > 0) return drawReview($, raw)
   const root = await rootOf($)
@@ -395,6 +405,8 @@ async function drawMap($: EngineInterface, raw: RawMap & RawReview & { inside?: 
   const trail = before.plan || before.review ? undefined : before.trail
   const last = trail?.at(-1)
   const place = readPlace(raw.inside, [...(trail ?? []).map(step => step.map), ...(old ? [old] : []), ...(await savedMaps($, root)).map(one => one.map)])
+  // Wayfence's own agent draws insides alone. Anything else would take the place of what the person looks at.
+  if (isOurs && !place) return failed(['inside has to be one of the places you were given, exactly'])
   const isHere = place !== undefined && last !== undefined && place.map === last.map.id && place.box === last.box
   const drafted = inOldOrder(inRepo(parsed.map, root), old)
   // Drawn again after a change, it takes the place of its older self.
@@ -405,13 +417,19 @@ async function drawMap($: EngineInterface, raw: RawMap & RawReview & { inside?: 
   const named: WayMap = isSame ? { ...drafted, id: old.id } : drafted
   const sources = await sourcesOf($, root, savedPaths(named))
   const { map, prints } = staleBoxes(checkMap(named, sources), sources, {})
-  await saveMap($, { id: map.id, root, at: now, map, prints, ...(parent ? { parent } : {}) })
-  if (place && !isHere) {
+  const isSaved = await saveMap($, { id: map.id, root, at: now, map, prints, ...(parent ? { parent } : {}) })
+  await noteInsides($)
+  if (isOurs && !isSaved) return failed(['it could not be saved, so send this one again'])
+  // Somebody may have gone in or back up while this was checked.
+  const trailNow = place ? (await read($, viewAtom)).trail : trail
+  const isIn = place === undefined || (trailNow?.at(-1)?.map.id === place.map && trailNow.at(-1)!.box === place.box)
+  if (isOurs && !isIn) return { result: `${summary(map)}. Go on with the next one.` }
+  if (place && !isIn) {
     $.ui.toast(`The inside of ${labelOf([...(old ? [old] : []), ...(await savedMaps($, root)).map(one => one.map)], place)} is ready: press z on it.`)
 
     return { result: `${summary(map)}. The person has gone back up, and opens it from there.` }
   }
-  const view = await update($, viewAtom, () => ({ map, ...(parent && trail ? { trail } : {}) }))
+  const view = await update($, viewAtom, () => ({ map, ...(parent && trailNow ? { trail: trailNow } : {}) }))
   await update($, touchesAtom, () => [])
   const isPlaced = await openPane($, view, false)
   if (!isPlaced) $.ui.toast('The map is ready. Type /map to see it.')
@@ -420,15 +438,23 @@ async function drawMap($: EngineInterface, raw: RawMap & RawReview & { inside?: 
 }
 
 /** Brings the step the person looks at into view: all of it where it fits, else its first box. The keyboard goes there if the map has it. */
-async function reveal($: EngineInterface, { map, board }: View): Promise<void> {
+async function reveal($: EngineInterface, view: View): Promise<void> {
+  const { map, board } = view
   if (!map || !board) return
-  const ids = boxesOf(map, board, stepOf(board))
+  const id = chosen(view)?.id
   try {
-    if (ids[0] !== undefined) await $.ui.focus({ requestId: PANE, key: boxKey(ids[0]) })
-    for (const id of new Set([ids.at(-1), ids[0]])) if (id !== undefined) await $.ui.scroll({ in: PANE, to: { key: boxKey(id) } })
+    if (id !== undefined) await $.ui.focus({ requestId: PANE, key: boxKey(id) })
+    for (const id of new Set([boxesOf(map, board, stepOf(board)).at(-1), chosen(view)?.id])) if (id !== undefined) await $.ui.scroll({ in: PANE, to: { key: boxKey(id) } })
   } catch (error) {
     $.ui.log(`the map did not scroll: ${String(error)}`, { to: 'debug' })
   }
+}
+
+/** Notes which boxes have an inside, for the marks on the map. */
+async function noteInsides($: EngineInterface): Promise<string[]> {
+  const now = (await savedMaps($, await rootOf($))).flatMap(one => (one.parent ? [placeIn(one.parent.map, one.parent.box)] : []))
+
+  return update($, insidesAtom, old => (JSON.stringify(old) === JSON.stringify(now) ? old : now))
 }
 
 /** One step on the whiteboard: what it adds goes on top of the steps before it. */
@@ -452,6 +478,7 @@ async function drawStep($: EngineInterface, raw: RawMap, say: string): Promise<T
     return { map, board, ...(selected === undefined ? {} : { selected }) }
   })
   await saveMap($, { id: map.id, root, at: now, map, prints, board: { steps } })
+  await noteInsides($)
   await update($, touchesAtom, () => [])
   const isPlaced = await openPane($, view, false)
   if (isPlaced && view.board?.at === undefined) await reveal($, view)
@@ -720,6 +747,16 @@ async function status($: EngineInterface, isStrict: boolean, isBlocking: boolean
   ].join('\n') + draft
 }
 
+const INSIDE_WORDS = 'Three to eight boxes for what happens within it; what lies around it gets two at most.'
+
+/** Wayfence's own agent. It can read and draw, and nothing else. Claude is not offered it. */
+const HELPER = 'wayfence:insides'
+const HELPER_WORDS =
+  'You draw what is inside the boxes of a map of this code, so that a person can go into them without waiting. ' +
+  'For each box you are given, read its code and call mcp__wayfence__draw_map (find it with ToolSearch if you do not have it) once, with inside exactly as it is given for that box, a title of two to four words, boxes and arrows with refs. ' +
+  `${INSIDE_WORDS} Read no more than each part needs, and read what several parts need only once. ` +
+  'Draw a part as soon as you have read it, and send several calls at once where you can. If a call is refused, fix it once and go on. Write nothing in between. When all are drawn, end with the word done.'
+
 const MAP_WORDS = (question: string) =>
   `${question}\n\nAnswer with a map: read the code, then call the Wayfence tool mcp__wayfence__draw_map (find it with ToolSearch). After it, one or two sentences are enough.`
 
@@ -748,6 +785,90 @@ const about = (view: View, root: string): string => {
   const files = box.files.length > 0 ? ` (${box.files.join(', ')})` : ''
 
   return `About the box "${box.label}"${files} on the Wayfence ${view.plan ? `plan "${view.plan.name}"` : `map "${view.map?.title}"`}`
+}
+
+async function isHelper($: EngineInterface, agentId: string | undefined): Promise<boolean> {
+  if (agentId === undefined) return false
+  const agents = await $.agent.list().catch(() => [])
+
+  return agents.some(one => one.id === agentId && one.type === HELPER)
+}
+
+async function askInside($: EngineInterface, map: WayMap, box: Box): Promise<void> {
+  await say(
+    $,
+    `Go inside the box "${box.label}"${box.files.length > 0 ? ` (${box.files.join(', ')})` : ''} of the Wayfence map "${map.title}". ` +
+      `Read that code, then draw a map of this part alone with mcp__wayfence__draw_map (find it with ToolSearch), with inside "${placeIn(map.id, box.id)}". ` +
+      `${INSIDE_WORDS} After it, one or two sentences are enough.`,
+    'Pressed go inside on a box of the map',
+  )
+}
+
+/** Draws the inside of every box that has none yet, beside the conversation. Pressed again, it stops. */
+async function prepare($: EngineInterface): Promise<void> {
+  const { map, plan, review } = await read($, viewAtom)
+  if (!map || plan || review) return
+  const running = await read($, innerAtom)
+  if (running) return running.map === map.id ? endInner($, true) : $.ui.toast('The insides of another map are still being drawn.')
+  const insides = await noteInsides($)
+  const here = chosen(await read($, viewAtom))?.id
+  // The box the person is at comes first: it is the likeliest to be opened.
+  const boxes = map.boxes
+    .filter(box => hasInside(box) && !insides.includes(placeIn(map.id, box.id)))
+    .sort((a, b) => Number(b.id === here) - Number(a.id === here))
+  if (boxes.length === 0) return $.ui.toast('Every inside is drawn already. Press z on a box.')
+  await update($, innerAtom, () => ({ map: map.id, todo: boxes.map(box => box.id) }))
+  const list = boxes.map(box => `- "${box.label}": ${box.ref?.line === undefined ? box.files.join(', ') : `${box.ref.path}:${box.ref.line}${box.ref.symbol ? ` ${box.ref.symbol}` : ''}`}, inside "${placeIn(map.id, box.id)}"`)
+  try {
+    const { deny } = await $.agent.spawn({
+      subagentType: HELPER,
+      description: `Insides of ${cut(map.title, 30)}`,
+      prompt: `These are the boxes of the map "${map.title}":\n${list.join('\n')}`,
+    })
+    if (deny !== undefined) throw new Error(deny)
+  } catch (error) {
+    await update($, innerAtom, () => null)
+    $.ui.toast(`The insides could not be drawn: ${String(error)}`)
+  }
+}
+
+/** The drawing of insides is over: all are there, the agent gave up, or the person stopped it. */
+async function endInner($: EngineInterface, isStopped = false): Promise<void> {
+  const inner = await read($, innerAtom)
+  if (!inner) return
+  const count = drawnOf(inner, await noteInsides($))
+  await update($, innerAtom, () => null)
+  if (isStopped)
+    try {
+      for (const one of await $.agent.list()) if (one.type === HELPER && one.status === 'running') await $.tool.call({ tool: 'TaskStop', task_id: one.id })
+    } catch (error) {
+      // Its next call is refused, so it ends then.
+      $.ui.log(`the agent could not be stopped at once: ${String(error)}`, { to: 'debug' })
+    }
+  $.ui.toast(count === 0 ? 'No inside was drawn.' : `${count} of ${inner.todo.length} insides are ready: press z on a box.`)
+  // Somebody may be waiting in front of one that never came. Claude cannot be asked from inside the event that ends an agent.
+  $.clock.after(1, () => askAfterAll($, inner))
+}
+
+async function askAfterAll($: EngineInterface, inner: Inner): Promise<void> {
+  const { waiting, trail } = await read($, viewAtom)
+  const last = trail?.at(-1)
+  const box = last?.map.boxes.find(one => one.id === last.box)
+  if (waiting === undefined || !last || !box || last.map.id !== inner.map || !inner.todo.includes(box.id)) return
+  if (!(await openPart($, last.map, box))) await askInside($, last.map, box)
+}
+
+/** How many of the insides that were missing are drawn. The saved maps say it. */
+const drawnOf = (inner: Inner, insides: readonly string[]): number => inner.todo.filter(box => insides.includes(placeIn(inner.map, box))).length
+
+/** Shows the inside of the box the person went into, if it is drawn. */
+async function openPart($: EngineInterface, map: WayMap, box: Box): Promise<boolean> {
+  const part = partOf(await savedMaps($, await rootOf($)), map.id, box.id)
+  if (!part) return false
+  await update($, viewAtom, ({ trail }) => ({ map: part.map, ...(trail ? { trail } : {}), ...(part.board ? { board: part.board } : {}) }))
+  await openPane($, await lookAgain($), true)
+
+  return true
 }
 
 function actsFor($: EngineInterface): Acts {
@@ -792,27 +913,20 @@ function actsFor($: EngineInterface): Acts {
       'Pressed update on the map',
     )
   },
+  prepare: () => prepare($),
   zoom: async () => {
     const view = await read($, viewAtom)
     const box = chosen(view)
     if (!view.map || !box || view.plan || view.review) return
     const trail = [...(view.trail ?? []), { map: view.map, box: box.id, ...(view.board ? { board: view.board } : {}) }]
-    const part = partOf(await savedMaps($, await rootOf($)), view.map.id, box.id)
     await update($, touchesAtom, () => [])
-    if (part) {
-      await update($, viewAtom, () => ({ map: part.map, trail, ...(part.board ? { board: part.board } : {}) }))
-      await openPane($, await lookAgain($), true)
-
-      return
-    }
+    // First in front of the box, then the look for its inside: one that comes in between is not missed.
     await update($, viewAtom, () => ({ trail, waiting: box.label }))
-    await say(
-      $,
-      `Go inside the box "${box.label}"${box.files.length > 0 ? ` (${box.files.join(', ')})` : ''} of the Wayfence map "${view.map.title}". ` +
-        `Read that code, then draw a map of this part alone with mcp__wayfence__draw_map (find it with ToolSearch), with inside "${placeIn(view.map.id, box.id)}". ` +
-        'Three to eight boxes for what happens within it; what lies around it gets two at most. After it, one or two sentences are enough.',
-      'Pressed go inside on a box of the map',
-    )
+    if (await openPart($, view.map, box)) return
+    // It is on its way already: asking for it as well would draw it twice.
+    const inner = await read($, innerAtom)
+    if (inner?.map === view.map.id && inner.todo.includes(box.id)) return
+    await askInside($, view.map, box)
   },
   back: async () => {
     const { trail = [] } = await read($, viewAtom)
@@ -894,6 +1008,14 @@ export const register: Register = (on, options) => {
     await showFence($)
     const isBack = await restore($, record)
     if (!isBack && record?.isOn) await update($, viewAtom, view => (view.map ? view : { map: record.plan.map, plan: record.plan }))
+    // Last, as the map and the fence do without it.
+    try {
+      await update($, innerAtom, () => null)
+      await noteInsides($)
+      await $.agent.register({ name: 'insides', description: 'Draws the insides of a Wayfence map', prompt: HELPER_WORDS, tools: ['Read', 'Grep', 'Glob', 'ToolSearch', 'mcp__wayfence__draw_map'], omitClaudeMd: true })
+    } catch (error) {
+      $.ui.log(`the insides cannot be drawn ahead: ${String(error)}`, { to: 'debug' })
+    }
 
     return started
   })
@@ -919,7 +1041,7 @@ export const register: Register = (on, options) => {
       await openPane($, await update($, viewAtom, () => ({ waiting: topic, board: { steps: [] } })), false)
       await say($, BOARD_WORDS(topic), 'Typed /map board')
 
-      return { text: 'Claude is explaining on the board. n and p walk through the steps.' }
+      return { text: 'Claude is explaining on the board. In the map, the up and down arrows walk through the steps.' }
     }
     if (question === 'pr copy') return { text: await copyReview($), isTextDisplayOnly: true }
     if (question === 'pr post') return { text: await postReview($), isTextDisplayOnly: true }
@@ -964,11 +1086,22 @@ export const register: Register = (on, options) => {
     return { text: 'Claude is making a plan. Nothing can be approved but by you.' }
   })
 
+  on('agent.offer', { agent: HELPER }, () => ({ isOffered: false }))
+  // Raised for every end, also where it failed or was stopped.
+  on('agent.report', async ($, e, next) => {
+    if (e.subagentType !== HELPER) return next(e)
+    await endInner($)
+
+    return { consumed: 'the maps are with Wayfence already' }
+  })
+
   // The fence. If any of this breaks, the answer is no.
   on('tool.call', async ($, e, next) => {
     const tool = String(e.tool)
+    const isOurs = await isHelper($, e.agentId)
+    if (isOurs && !(await read($, innerAtom))) return { deny: 'The person stopped this. Do nothing more, and end with the word stopped.' }
     if (OWN.includes(tool)) return next(e)
-    if (tool === 'Read') void touch($, targetOf(e), 'reading')
+    if (tool === 'Read' && !isOurs) void touch($, targetOf(e), 'reading')
     if (LOOKING.includes(tool)) return next(e)
     const root = await rootOf($)
     if (!FILE_TOOLS.includes(tool)) {
@@ -1027,7 +1160,7 @@ export const register: Register = (on, options) => {
       // A command that has started is not started again: a second `next` answers with its result.
     }).catch(($, e, next) => next(e))
 
-  on('tool.call', { tool: 'mcp__wayfence__draw_map' }, ($, e) => drawMap($, e as unknown as RawMap))
+  on('tool.call', { tool: 'mcp__wayfence__draw_map' }, async ($, e) => drawMap($, e as unknown as RawMap, await isHelper($, e.agentId)))
   on('tool.call', { tool: 'mcp__wayfence__propose_plan' }, ($, e) => proposePlan($, e as unknown as RawPlan))
 
   // Strict mode, and folders without git, where nothing could be compared.
@@ -1086,8 +1219,15 @@ export const register: Register = (on, options) => {
 
   on('ui.key', { component: 'Pane' }, ($, e, next) => {
     if (e.requestId !== PANE || shown.isSaying || (e.key !== 'up' && e.key !== 'down')) return next(e)
+    const by = e.key === 'down' ? 1 : -1
+    // On a board the arrows go through the steps. At either end nothing happens: the pane's own keys would take the bar off the box.
+    if (shown.view.board) {
+      if (strolled(shown.view, by) !== shown.view) void update($, viewAtom, view => strolled(view, by)).then(view => reveal($, view)).then(() => keepSoon($))
+
+      return {}
+    }
     const at = shown.selected === undefined ? -1 : shown.order.indexOf(shown.selected)
-    const id = shown.order[at + (e.key === 'down' ? 1 : -1)]
+    const id = shown.order[at + by]
     // Past the last box the pane's own keys take over.
     if (id === undefined) return next(e)
     void $.ui.focus({ requestId: PANE, key: boxKey(id) }).then(() => $.ui.scroll({ in: PANE, to: { key: boxKey(id) } }))
@@ -1106,15 +1246,17 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const [view, touches, open] = [await read($, viewAtom), await read($, touchesAtom), await read($, openAtom)]
     const record = await readRecord($, await rootOf($)).catch(() => undefined)
+    const [insides, inner] = [await read($, insidesAtom), await read($, innerAtom)]
+    const ready = new Set((view.map?.boxes ?? []).flatMap(box => (insides.includes(placeIn(view.map!.id, box.id)) ? [box.id] : [])))
     const columns = e.props.bodyColumns
     const order = orderOf(view, columns)
     const selected = chosen(view)?.id
-    shown = { order, ...(selected === undefined ? {} : { selected }), isSaying: view.mode === 'say' }
+    shown = { view, order, ...(selected === undefined ? {} : { selected }), isSaying: view.mode === 'say' }
     const ui = $.ui.resolve(e)
 
     return drawPane(
       ui as Parameters<typeof drawPane>[0],
-      { view, touches, open, columns, isTerminal: e.surface === 'terminal', ...(record?.isOn ? { fence: record.plan.name } : {}) },
+      { view, touches, open, columns, isTerminal: e.surface === 'terminal', isFocused: e.props.isFocused, ready, ...(inner && inner.map === (view.map ?? view.trail?.at(-1)?.map)?.id ? { preparing: { done: drawnOf(inner, insides), all: inner.todo.length } } : {}), ...(record?.isOn ? { fence: record.plan.name } : {}) },
       actsFor($),
     )
   }).catch(async ($, e) => {

@@ -6,8 +6,8 @@ import { cells, cut } from './width'
 export const BAR = 1
 const SIDE_BY_SIDE = 3
 const MIN_WIDTH = 13
-/** On a board, where `● step 12` stands in the border. */
-const MIN_IN_ORDER = 17
+/** On a board, where `● step 12` and `ready` stand in the border side by side. */
+const MIN_IN_ORDER = 23
 /** The longest and the shortest that a row of text in a box is cut to. */
 const MOST = 28
 const LEAST = 9

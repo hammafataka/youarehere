@@ -28,7 +28,7 @@ In JavaScript, TypeScript, Python, Java, Go, Rust, C, C++ and PHP it reads the c
 
 Claude explains in short steps, and the map grows with each one. The boxes stand in the order of the steps, from left to right and then down, so some arrows point up.
 
-One step at a time stands out, marked `●` with its arrows, and the rest is dimmed. The panel below says what that step is about. `n` and `p` go to the next and the previous step, and moving to a box goes to the step it came with. A mouse click does the same in Claude Code's fullscreen display; in the normal one only the keys work. If you look back while Claude still explains, you stay where you are; go to the last step to follow along again.
+One step at a time stands out, marked `●` with its arrows, and the rest is dimmed. The panel below says what that step is about. Up and Down walk through the steps, and moving to a box goes to the step it came with. The line above the panel shows how far you are. A mouse click does the same in Claude Code's fullscreen display; in the normal one only the keys work. If you look back while Claude still explains, you stay where you are; go to the last step to follow along again.
 
 **Come back to a map.** `/map`, `/map list`, `/map open 2`
 
@@ -39,6 +39,8 @@ If you leave a session for Claude Code's list of sessions (the left arrow) and c
 **Look inside a box.** Press `z`
 
 Claude draws a map of that part alone, and `b` takes you back up. The top line shows where you are: `Shop > Payments > charge()`. A part you have seen before opens at once.
+
+To explore a whole map without waiting, press `i`: an agent draws the insides of all boxes in the background while you go on working. Press it again to stop. Boxes that open at once say `ready`. Nothing is drawn ahead unless you ask, because it uses your plan: in tests about 1,000 to 1,300 output tokens for each box, plus reading the code.
 
 **See what a test really runs.** `/map run npx jest src/auth.test.ts`
 
@@ -78,13 +80,13 @@ Press Ctrl+X then Tab to move the keyboard into the map:
 
 | Key | Action |
 | --- | --- |
-| Tab, Up, Down | Move between boxes |
+| Tab, Up, Down | Move between boxes. On a board, Up and Down walk through the steps |
 | `w` | Ask why this is here |
 | `e` | Tell Claude what to change about this box |
 | `o` | Open the file at that line |
 | `a` | Approve the plan |
-| `n`, `p` | On a board: next step, previous step |
 | `z`, `b` | Go inside a box, go back up |
+| `i` | Draw the insides of all boxes ahead, or stop that |
 | `r` | On an outdated map: have Claude update it |
 | `c`, `p` | On the map of a branch: copy it, put it in the pull request |
 | Esc | Back to the prompt |

@@ -1,9 +1,9 @@
 import { describe, expect, test, type Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { withStep } from '../hooks/map/board'
+import { stepOf, strolled, withStep } from '../hooks/map/board'
 import { layoutMap } from '../hooks/map/layout'
-import type { SavedMap, WayMap } from '../types'
+import type { SavedMap, View, WayMap } from '../types'
 
 const ROOT = '/w/repo'
 const FILE = 'export function route() {}\nexport function login() {}\nexport function sign() {}\nexport function find() {}\n'
@@ -32,13 +32,14 @@ const world = (on: On) => {
 const box = (id: string) => ({ id, label: id.toUpperCase(), ref: { path: 'a.ts', symbol: id } })
 const step = async ($: Engine, say: string, ids: string[], arrows: { from: string; to: string }[] = []) =>
   $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'Login', say, boxes: ids.map(box), arrows })
-const mount = ($: Engine, bodyColumns = 90) => {
-  const props = { title: 'Wayfence', isFocused: true, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+const mount = ($: Engine, bodyColumns = 90, { isFocused = true, surface = 'terminal' } = {}) => {
+  const props = { title: 'Wayfence', isFocused, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
 
-  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface, props } as never)
 }
 type Ui = Awaited<ReturnType<typeof mount>>
-const textOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')
+const HINT = '\n↑ ↓ walk through'
+const textOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n').replace(HINT, '')
 
 const three = async ($: Engine) => {
   await step($, 'A request comes in.', ['route'])
@@ -58,29 +59,27 @@ describe('a board', () => {
     expect(await textOf(ui)).toMatch(/─ step 1 ─[^]*─ ● step 2 ─[^]*● Step 2 of 2 · LOGIN\nThe service checks the password\./)
     await ui.unmount()
   })
-  test('n and p walk through it: the step stands out, and nothing goes away or moves', async ($, on) => {
+  test('going back and forth, the step stands out, and nothing goes away or moves', async ($, on) => {
     world(on)
     await three($)
     const ui = await mount($)
     // The map alone, without the mark that goes along with the step.
-    const drawing = async () => (await textOf(ui)).split('\n────')[0]!.replace(/─ (?:● )?step (\d+) ─*/g, 'step $1')
+    const drawing = async () => (await textOf(ui)).split(/\n━+/)[0]!.replace(/─ (?:● )?step (\d+) ─*/g, 'step $1')
     const home = await drawing()
     expect(home).toMatch(/ROUTE[^]*LOGIN[^]*FIND[^]*SIGN/)
     // What lies on top of something else does not scroll along with it.
     expect((await ui.findAll({ type: 'Box' })).filter(one => (one.props as { position?: string }).position === 'absolute').length).toBe(0)
-    await ui.press({ key: 'previous' })
+    await ui.press({ key: 'box:login' })
     expect(await textOf(ui)).toMatch(/─ ● step 2 ─[^]*─ step 3 ─[^]*● Step 2 of 3 · LOGIN\nThe service checks/)
-    await ui.press({ key: 'previous' })
+    await ui.press({ key: 'box:route' })
     expect(await textOf(ui)).toMatch(/● Step 1 of 3 · ROUTE\nA request comes in\./)
     expect(await textOf(ui)).not.toMatch(/● step [23]/)
     expect((await drawing()).replace(/\s/g, '')).toBe(home.replace(/\s/g, ''))
-    expect((await ui.findAll({ key: 'previous' })).length).toBe(0)
     // More comes in while they look back: they stay where they are, and see it come.
     await step($, 'It is kept.', ['keep'], [{ from: 'sign', to: 'keep' }])
     expect(await textOf(ui)).toMatch(/KEEP[^]*● Step 1 of 4 · ROUTE/)
-    for (const _ of [1, 2, 3]) await ui.press({ key: 'next' })
+    await ui.press({ key: 'box:keep' })
     expect(await textOf(ui)).toMatch(/● Step 4 of 4 · KEEP\nIt is kept\./)
-    expect((await ui.findAll({ key: 'next' })).length).toBe(0)
     // At the last step they go along again.
     await step($, 'Done.', ['done'], [{ from: 'keep', to: 'done' }])
     expect(await textOf(ui)).toMatch(/● Step 5 of 5 · DONE\nDone\./)
@@ -103,9 +102,9 @@ describe('a board', () => {
     }
     // ROUTE to LOGIN and LOGIN to FIND came with step 2, LOGIN to SIGN with step 3.
     expect(await looks()).toEqual({ heads: [1, 2], boxes: [['3'], ['1', '2', '2']] })
-    await ui.press({ key: 'previous' })
+    await ui.press({ key: 'box:login' })
     expect(await looks()).toEqual({ heads: [2, 1], boxes: [['2', '2'], ['1', '3']] })
-    await ui.press({ key: 'previous' })
+    await ui.press({ key: 'box:route' })
     expect(await looks()).toEqual({ heads: [0, 3], boxes: [['1'], ['2', '2', '3']] })
     await ui.unmount()
   })
@@ -120,25 +119,33 @@ describe('a board', () => {
     // Two boxes of one step: the step stays, the box changes.
     expect(await textOf(ui)).toMatch(/● Step 2 of 3 · FIND\nThe service checks the password\./)
     expect(w.scrolled).toBe(0)
-    await ui.press({ key: 'next' })
-    expect(await textOf(ui)).toMatch(/● Step 3 of 3 · SIGN/)
+    await ui.press({ key: 'box:sign' })
+    expect(w.scrolled).toBe(0)
+    await step($, 'It is kept.', ['keep'])
     expect(w.scrolled).toBe(1)
     await ui.unmount()
   })
-  test('a step without a box of its own can be passed both ways', async ($, on) => {
+  test('a step without a box of its own says so, and shows a box it is about', async ($, on) => {
     world(on)
     await three($)
     await step($, 'The answer goes back.', [], [{ from: 'sign', to: 'route' }])
-    await step($, 'It is kept.', ['keep'], [{ from: 'sign', to: 'keep' }])
     const ui = await mount($)
-    await ui.press({ key: 'previous' })
-    expect(await textOf(ui)).toMatch(/● Step 4 of 5\nThe answer goes back\.\nSIGN · /)
-    await ui.press({ key: 'previous' })
-    expect(await textOf(ui)).toMatch(/● Step 3 of 5 · SIGN/)
-    await ui.press({ key: 'next' })
-    await ui.press({ key: 'next' })
-    expect(await textOf(ui)).toMatch(/● Step 5 of 5 · KEEP/)
+    expect(await textOf(ui)).toMatch(/● Step 4 of 4\nThe answer goes back\.\nSIGN · /)
     await ui.unmount()
+  })
+  test('the arrow keys are named where they work, and are buttons where there are none', async ($, on) => {
+    world(on)
+    await three($)
+    const heading = async (isFocused: boolean, surface = 'terminal') => {
+      const ui = await mount($, 90, { isFocused, surface })
+      const [texts, keys] = [(await ui.findAll({ type: 'Text' })).map(one => one.text), (await ui.findAll({ type: 'Button' })).map(one => one.key)]
+      await ui.unmount()
+
+      return { hint: texts.find(text => text.includes('↑ ↓')), walk: keys.filter(key => key === 'next' || key === 'previous') }
+    }
+    expect(await heading(true)).toEqual({ hint: '↑ ↓ walk through', walk: [] })
+    expect(await heading(false)).toEqual({ hint: 'ctrl+x tab, then ↑ ↓', walk: [] })
+    expect(await heading(true, 'desktop')).toEqual({ hint: undefined, walk: ['previous'] })
   })
   test('where it does not fit, the list says the steps', async ($, on) => {
     world(on)
@@ -146,7 +153,7 @@ describe('a board', () => {
     const ui = await mount($, 20)
     const rows = async () => (await ui.findAll({ type: 'Button' })).map(one => one.text).filter(text => /step \d/.test(text))
     expect((await rows()).map(row => /^(?:● )?step \d/.exec(row)?.[0])).toEqual(['step 1', 'step 2', 'step 2', '● step 3'])
-    await ui.press({ key: 'previous' })
+    await ui.press({ key: 'box:login' })
     expect((await rows()).map(row => /^(?:● )?step \d/.exec(row)?.[0])).toEqual(['step 1', '● step 2', '● step 2', 'step 3'])
     await ui.unmount()
   })
@@ -171,6 +178,35 @@ describe('a board', () => {
     const ui = await mount($)
     expect(await textOf(ui)).toMatch(/Step 3 of 3/)
     await ui.unmount()
+  })
+})
+
+describe('the arrow keys on a board', () => {
+  const one = (id: string) => ({ id, label: id, files: [], status: 'guess' as const })
+  const arrow = (from: string, to: string) => ({ from, to, status: 'guess' as const })
+  // A: one box. B, C: two boxes. Then a step that only joins C to A. Then D.
+  const view: View = {
+    map: { version: 1, id: 'm', title: 'T', boxes: ['a', 'b', 'c', 'd'].map(one), arrows: [arrow('a', 'b'), arrow('c', 'a'), arrow('c', 'd')] },
+    board: { steps: [{ words: '1', boxes: 1, arrows: 0 }, { words: '2', boxes: 3, arrows: 1 }, { words: '3', boxes: 3, arrows: 2 }, { words: '4', boxes: 4, arrows: 3 }], at: 0 },
+  }
+  const walk = (from: View, by: 1 | -1) => {
+    const stops: string[] = []
+    for (let now = from, next = strolled(now, by); next !== now; now = next, next = strolled(now, by)) stops.push(`${stepOf(next.board!) + 1}${next.selected}`)
+
+    return stops
+  }
+  test('stop at every box in step order, and once at a step that brought none', () => {
+    expect(walk(view, 1)).toEqual(['2b', '2c', '3c', '4d'])
+  })
+  test('go the same way back, and stay the same view at either end', () => {
+    const last: View = { ...view, board: { steps: view.board!.steps } }
+    expect(walk(last, -1)).toEqual(['3c', '2c', '2b', '1a'])
+    expect(strolled(last, 1)).toBe(last)
+    expect(strolled(view, -1)).toBe(view)
+  })
+  test('leave a map without steps alone', () => {
+    const plain: View = { map: view.map! }
+    expect(strolled(plain, 1)).toBe(plain)
   })
 })
 
