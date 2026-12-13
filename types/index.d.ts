@@ -65,8 +65,8 @@ export type Plan = {
   /** These files are the fence. */
   changes: Change[]
   approvedAt?: string
-  /** Only an approved plan is kept between sessions. */
-  state: 'draft' | 'approved' | 'done'
+  /** Only an approved plan is kept between sessions. `dropped`: the person went on without it. */
+  state: 'draft' | 'approved' | 'done' | 'dropped'
 }
 
 /** A map drawn step by step: what was said at each, and how much of the map was there after it. */
@@ -161,6 +161,8 @@ declare module 'claude-code' {
   interface PluginState {
     wayfence: {
       view: Shaped<View>
+      /** The plan that waits for the person's yes, as it was last shown. */
+      draft: Shaped<View | null>
       /** Files Claude touched, the latest last. */
       touches: Shaped<Touch[]>
       /** Off-plan changes nobody has accepted, as repo paths. */

@@ -209,7 +209,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const doing = activity(view, touches)
 
   const stateWord =
-    plan === undefined ? '' : plan.state === 'draft' ? (view.asked === undefined ? 'not approved' : 'change sent · not approved') : plan.state === 'done' ? 'done' : 'approved'
+    plan === undefined ? '' : plan.state === 'draft' ? (view.asked === undefined ? 'not approved' : 'change sent · not approved') : plan.state
   const header = (
     <Row flexDirection="row" justifyContent="space-between" width={columns}>
       <Text bold wrap="truncate-end">
@@ -347,7 +347,9 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const words = board && selected && here >= 0 ? boardWords(view, board, selected) : undefined
   /** The line above the panel fills up as the steps go by. */
   const gone = board ? Math.round((columns * (here + 1)) / Math.max(1, board.steps.length)) : 0
-  const hint = scene.isFocused ? '↑ ↓ walk through' : 'ctrl+x tab, then ↑ ↓'
+  const hint = '↑ ↓ walk through'
+  /** Says who has the keyboard. Both are as wide, so the keys do not jump when it moves. */
+  const keys = scene.isFocused ? 'esc to type in the chat     ' : 'ctrl+x tab to use these keys'
   // The arrow keys walk in the terminal. Elsewhere there are none.
   const next = !scene.isTerminal && board && here < board.steps.length - 1 && <Button key="next" plain hotkey="n" onPress={() => acts.walk(1)}>next step</Button>
   const edit = <Button key="edit" plain hotkey="e" onPress={() => acts.startSaying()}>change</Button>
@@ -426,6 +428,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           {plan?.state === 'draft' && (
             <Button key="approve" plain hotkey="a" onPress={() => acts.approve()}>approve</Button>
           )}
+          {scene.isTerminal && <Row flexShrink={0}><Text dimColor>{keys}</Text></Row>}
         </Row>
       )}
     </Row>

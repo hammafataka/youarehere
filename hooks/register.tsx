@@ -4,7 +4,7 @@ import type { EngineInterface, Register, Timer, ToolCallResult } from 'claude-co
 import type { Board, Box, FenceRecord, FileChange, Inner, Plan, Review, Stale, Touch, View, WayMap } from '../types'
 import { dropBlock, rulesFor, runBlocked, SHELLS } from './fence/block'
 import {
-  ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, isCaseBlind, LOOKING, placeOf, resetGuard, targetOf, type Notes,
+  ask, FILE_TOOLS, guardFile, guardShell, guardTurn, hasGit, isCaseBlind, list, LOOKING, placeOf, resetGuard, targetOf, withNote, type Notes,
 } from './fence/guard'
 import { isInPlan, planFiles } from './fence/paths'
 import { checkMap, inOldOrder, parseMap, refPaths, summary, type RawMap } from './map/check'
@@ -13,7 +13,7 @@ import { keepView, keptView } from './map/keep'
 import { atRest, namedIn, withTouch } from './map/touch'
 import { boxKey, drawPane, filesOf, footerRows, hasInside, idOfKey, isNewBox, layoutFor, orderOf, plainText, runLine, type Acts } from './map/render'
 import { boxesOf, chosen, goTo, MOST_WORDS, stepOf, strolled, walked, withStep } from './map/board'
-import { listText, partOf, placeIn, readPlace, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
+import { asDrawn, listText, partOf, placeIn, readPlace, savedMaps, savedPaths, saveMap, staleBoxes, staleWords, topMaps } from './map/saved'
 import { layoutSteps } from './map/sequence'
 import { approved, inRepo, parsePlan, recordOf, type RawPlan } from './plan/approve'
 import { cut } from './map/width'
@@ -36,6 +36,7 @@ const EMPTY = 80
 const OWN: readonly string[] = ['mcp__wayfence__draw_map', 'mcp__wayfence__propose_plan']
 
 const viewAtom = atom({ plugin: 'wayfence', key: 'view' } as const, {}, { shape: 'view-1' })
+const draftAtom = atom({ plugin: 'wayfence', key: 'draft' } as const, null, { shape: 'draft-1' })
 const touchesAtom = atom({ plugin: 'wayfence', key: 'touches' } as const, [], { shape: 'touches-1' })
 const openAtom = atom({ plugin: 'wayfence', key: 'open' } as const, [], { shape: 'open-1' })
 const insidesAtom = atom({ plugin: 'wayfence', key: 'insides' } as const, [], { shape: 'insides-1' })
@@ -140,6 +141,7 @@ async function restore($: EngineInterface, record: FenceRecord | undefined): Pro
     view = { ...view, plan: record.plan, map: record.plan.map }
   }
   await update($, viewAtom, () => view)
+  if (view.plan?.state === 'draft') await update($, draftAtom, () => view)
   await update($, touchesAtom, () => kept.touches)
   if (record?.isOn) await update($, openAtom, () => kept.open)
   if (kept.isOpen) await openPane($, await lookAgain($), false)
@@ -153,7 +155,7 @@ async function openPane($: EngineInterface, view: View, isAsked: boolean): Promi
   const { isPlaced } = await $.ui.open({
     id: PANE,
     title: 'Wayfence',
-    rows: Math.min(60, (drawn?.height ?? view.map?.boxes.length ?? 1) + 5 + footerRows(view, columns - 2)),
+    rows: Math.min(60, (drawn?.height ?? view.map?.boxes.length ?? 1) + 6 + footerRows(view, columns - 2)),
     columns,
     ...(isAsked ? { focus: true as const } : {}),
   })
@@ -629,6 +631,8 @@ async function proposePlan($: EngineInterface, raw: RawPlan): Promise<ToolCallRe
   const map = await checked($, root, inOldOrder(plan.map, old.map))
   const draft: Plan = { ...plan, map }
   const view = await update($, viewAtom, () => ({ map, plan: draft }))
+  await update($, draftAtom, () => view)
+  held = ''
   await update($, touchesAtom, () => [])
   const isPlaced = await openPane($, view, false)
   if (!isPlaced) $.ui.toast('The plan is ready. Type /fence to see it.')
@@ -637,7 +641,8 @@ async function proposePlan($: EngineInterface, raw: RawPlan): Promise<ToolCallRe
   return {
     result:
       `${summary(map, box => isNewBox({ plan: draft }, box))}. ${count} ${count === 1 ? 'file' : 'files'} would change. ` +
-      'Not approved yet: stop here and wait. The person approves it in the pane, or tells you what to change.',
+      'Not approved yet: stop here and wait. The person approves it with a in the map, or tells you what to change. ' +
+      'If they say yes in the chat, start: Wayfence asks them to confirm it at your first change.',
   }
 }
 
@@ -645,9 +650,107 @@ async function say($: EngineInterface, words: string, consent: string): Promise<
   await $.prompt.submit({ text: words, asUser: true, consent })
 }
 
+/** Something Claude reads with the next prompt. The person does not have to scroll past it. */
+async function tell($: EngineInterface, text: string): Promise<void> {
+  try {
+    const row = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+    if ('deny' in row) throw new Error(String(row.deny))
+  } catch (error) {
+    $.ui.log(`Claude was not told: ${String(error)}`, { to: 'debug' })
+  }
+}
+
+/** The plan that waits for the person's yes, also while another map is on screen. */
+async function waiting($: EngineInterface): Promise<{ plan: Plan; asked?: string } | undefined> {
+  const view = await read($, viewAtom)
+  const { plan, asked } = (view.plan?.state === 'draft' ? view : await read($, draftAtom)) ?? {}
+
+  return plan && { plan, ...(asked === undefined ? {} : { asked }) }
+}
+
 /** A question takes the keyboard to the prompt. This gives it back to the map, so its keys work. */
 async function backToMap($: EngineInterface): Promise<void> {
   await openPane($, await read($, viewAtom), true)
+}
+
+/** Puts the plan in force that the person said yes to. Not when Claude has offered another since: only what they saw is approved. */
+async function enact($: EngineInterface, draft: Plan): Promise<Plan | undefined> {
+  if (JSON.stringify((await waiting($))?.plan) !== JSON.stringify(draft)) return undefined
+  const plan = approved(draft, new Date(await $.clock.now()).toISOString())
+  await updateRecord($, await rootOf($), () => recordOf(plan))
+  resetGuard()
+  await update($, draftAtom, () => null)
+  await update($, viewAtom, () => ({ map: plan.map, plan }))
+  await update($, openAtom, () => [])
+  await keep($)
+  await showFence($)
+
+  return plan
+}
+
+/** The person goes on without the plan that waits. An older fence is not touched. */
+async function drop($: EngineInterface): Promise<void> {
+  await update($, draftAtom, () => null)
+  await update($, viewAtom, ({ asked: _, ...view }) => (view.plan?.state === 'draft' ? { ...view, plan: { ...view.plan, state: 'dropped' as const } } : view))
+  await keep($)
+}
+
+const APPROVE = 'Approve the plan and go on'
+const WAIT = 'Keep waiting'
+const WITHOUT = 'Go on without the plan'
+
+/** The plan the person chose to keep waiting for: the rest of that turn is refused without another question. */
+let held = ''
+let isAsking = false
+/** What Claude is told when a command it had started was the one that asked, by call. */
+const passedBy = new Map<string, string>()
+
+/**
+ * A plan waits, and Claude starts to work. A yes in the chat reaches Claude and not Wayfence, so without
+ * this the work would go on with no fence at all.
+ */
+async function passDraft($: EngineInterface, doing: string): Promise<{ deny?: string; note?: string }> {
+  const draft = await waiting($)
+  if (!draft) return {}
+  const { plan, asked } = draft
+  const stop = (why: string) => ({
+    deny: `Wayfence stopped this: the plan "${plan.name}" is not approved, and ${why} Change nothing until it is. They approve it with a in the map, or when Wayfence asks again after their next message.`,
+  })
+  if (held === plan.map.id) return stop('the person chose to keep waiting.')
+  if (isAsking) return { deny: `Wayfence held this back: the person is being asked right now whether they approve the plan "${plan.name}". Try this call again in a moment.` }
+  isAsking = true
+  try {
+    // What gets approved is on screen when the question comes.
+    if ((await read($, viewAtom)).plan?.state !== 'draft') await openPane($, await update($, viewAtom, () => ({ map: plan.map, ...draft })), false)
+    const files = planFiles(plan)
+    const answer = await ask(
+      $,
+      `The plan "${plan.name}" is not approved yet, and Claude wants to ${doing}\n\n` +
+        `The plan allows changes to ${files.length} ${files.length === 1 ? 'file' : 'files'}: ${list(files, 8)}.${files.length > 8 ? ' All of them are on the map.' : ''}` +
+        (asked === undefined ? '' : ` You asked for a change to it ("${cut(asked, 120)}"), and this is still the version from before.`) +
+        '\n\nWhat should happen?',
+      [APPROVE, WAIT, WITHOUT],
+    )
+    // It may have been approved in the map while the question was open.
+    if (!(await waiting($))) return {}
+    if (answer === APPROVE) {
+      const done = await enact($, plan)
+
+      return done
+        ? { note: `Wayfence: the person approved the plan "${plan.name}", and the fence is on. Go ahead with the whole task. Only these files can change: ${files.join(', ')}.` }
+        : stop('it changed while they were answering, so they have to look at it first.')
+    }
+    if (answer === WITHOUT) {
+      await drop($)
+
+      return { note: `Wayfence: the person dropped the plan "${plan.name}". Go on without it.` }
+    }
+    if (answer === WAIT || answer === undefined) held = plan.map.id
+
+    return stop(answer === WAIT ? 'the person chose to keep waiting.' : answer === undefined ? 'nobody said yes.' : `the person said: ${answer}.`)
+  } finally {
+    isAsking = false
+  }
 }
 
 async function approve($: EngineInterface): Promise<void> {
@@ -661,20 +764,12 @@ async function approve($: EngineInterface): Promise<void> {
     )
     if (answer !== 'Approve the version shown') return backToMap($)
   }
-  // Claude can offer a new version while a question is open. Only what was on screen is approved.
-  if (JSON.stringify((await read($, viewAtom)).plan) !== JSON.stringify(draft)) {
+  const plan = await enact($, draft)
+  if (!plan) {
     $.ui.toast('The plan changed while you were answering. Look at it, then press a again.')
 
     return backToMap($)
   }
-  const at = new Date(await $.clock.now()).toISOString()
-  const plan = approved(draft, at)
-  await updateRecord($, await rootOf($), () => recordOf(plan))
-  resetGuard()
-  await update($, viewAtom, () => ({ map: plan.map, plan }))
-  await update($, openAtom, () => [])
-  await keep($)
-  await showFence($)
   await say(
     $,
     `I approve the plan "${plan.name}". Go ahead. Only these files can change: ${planFiles(plan).join(', ')}.`,
@@ -688,7 +783,14 @@ const NO_YES = 'That is not a yes to anything kept out before.'
 async function lift($: EngineInterface, isDone: boolean): Promise<string> {
   const root = await rootOf($)
   const old = await readRecord($, root)
-  if (!old?.isOn) return 'The fence is already off.'
+  const draft = await waiting($)
+  if (!old?.isOn) {
+    if (!draft || isDone) return `The fence is already off.${draft ? ` The plan "${draft.plan.name}" still waits for you.` : ''}`
+    await drop($)
+
+    return `The plan "${draft.plan.name}" is dropped, and no fence is on. ${NO_YES}`
+  }
+  const still = draft ? ` The plan "${draft.plan.name}" still waits for you. /fence off again drops it.` : ''
   const plan: Plan = isDone ? { ...old.plan, state: 'done' } : old.plan
   await updateRecord($, root, one => ({ ...(one ?? old), ...(isDone ? recordOf(plan) : {}), isOn: false }))
   resetGuard()
@@ -698,8 +800,8 @@ async function lift($: EngineInterface, isDone: boolean): Promise<string> {
   await keep($)
 
   return isDone
-    ? `"${plan.name}" is done and the fence is off. ${NO_YES}`
-    : `The fence is off, so Wayfence stops no more edits. ${NO_YES} /fence on puts it back.`
+    ? `"${plan.name}" is done and the fence is off. ${NO_YES}${still}`
+    : `The fence is off, so Wayfence stops no more edits. ${NO_YES} /fence on puts it back.${still}`
 }
 
 async function raise($: EngineInterface): Promise<string> {
@@ -725,8 +827,8 @@ async function blockNow($: EngineInterface, root: string, record: FenceRecord): 
 async function status($: EngineInterface, isStrict: boolean, isBlocking: boolean): Promise<string> {
   const root = await rootOf($)
   const record = await readRecord($, root)
-  const { plan } = await read($, viewAtom)
-  const draft = plan?.state === 'draft' ? `\nWaiting for you: the plan "${plan.name}" is not approved.` : ''
+  const plan = (await waiting($))?.plan
+  const draft = plan ? `\nWaiting for you: the plan "${plan.name}" is not approved.` : ''
   if (!record?.isOn) return `The fence is off.${draft}`
   const open = await read($, openAtom)
   await showFence($)
@@ -887,6 +989,7 @@ function actsFor($: EngineInterface): Acts {
   },
   say: async words => {
     const view = await update($, viewAtom, ({ mode: _, ...rest }) => (rest.plan?.state === 'draft' ? { ...rest, asked: words } : rest))
+    if (view.plan?.state === 'draft') await update($, draftAtom, () => view)
     await keep($)
     const again = view.plan
       ? ` Then call mcp__wayfence__propose_plan again with the whole plan, name "${view.plan.name}".`
@@ -906,6 +1009,8 @@ function actsFor($: EngineInterface): Acts {
     if (!map) return
     const named = (kind: Stale) => map.boxes.filter(box => stale[box.id] === kind).map(box => `${box.label} (${box.files.join(', ')})`)
     const [old, gone] = [named('outdated'), named('gone')]
+    // A new session has never seen the map, and would go and look for it.
+    await tell($, `The map "${map.title}" as it is now, in the form draw_map takes:\n${asDrawn(map)}`)
     await say(
       $,
       `The code changed since the map "${map.title}" was drawn.${old.length > 0 ? ` Changed: ${old.join('; ')}.` : ''}${gone.length > 0 ? ` No longer there: ${gone.join('; ')}.` : ''} ` +
@@ -1071,14 +1176,18 @@ export const register: Register = (on, options) => {
     if (task === 'on') return { text: await raise($) }
     if (task === '') {
       const record = await readRecord($, await rootOf($))
+      const draft = await waiting($)
       const view = await update($, viewAtom, old =>
-        old.plan || !record?.isOn ? old : { map: record.plan.map, plan: record.plan },
+        draft && old.plan?.state !== 'draft'
+          ? { map: draft.plan.map, ...draft }
+          : (old.plan && old.plan.state !== 'dropped') || !record?.isOn ? old : { map: record.plan.map, plan: record.plan },
       )
       if (!view.plan) return { text: 'No plan yet. Try /fence make login faster' }
       await openPane($, view, true)
 
       return { text: `Plan: ${view.plan.name}` }
     }
+    await update($, draftAtom, () => null)
     const view = await update($, viewAtom, () => ({ waiting: task }))
     await openPane($, view, false)
     await say($, PLAN_WORDS(task), 'Typed /fence')
@@ -1105,11 +1214,23 @@ export const register: Register = (on, options) => {
     if (LOOKING.includes(tool)) return next(e)
     const root = await rootOf($)
     if (!FILE_TOOLS.includes(tool)) {
-      const ran = await guardShell($, e, next, root, notesFor($))
+      const ran = await guardShell($, e, next, root, notesFor($), (await waiting($)) !== undefined)
       await drawTouches($, atRest)
       await showFence($)
+      const note = passedBy.get(e.tool_use_id)
+      passedBy.delete(e.tool_use_id)
 
-      return ran
+      return withNote(ran, note)
+    }
+    let note: string | undefined
+    if (await waiting($)) {
+      const place = await placeOf($, root, targetOf(e))
+      // What lies outside the repo, such as Claude's own notes, is no work on the plan.
+      if (!place || place.rel !== undefined) {
+        const passed = await passDraft($, `change ${place?.rel ?? targetOf(e)}.`)
+        if (passed.deny !== undefined) return { deny: passed.deny }
+        note = passed.note
+      }
     }
 
     const ran = await guardFile(
@@ -1126,7 +1247,7 @@ export const register: Register = (on, options) => {
     )
     await showFence($)
 
-    return ran
+    return withNote(ran, note)
   }).catch(async ($, e, next) => {
     const tool = String(e.tool)
     const why = next.error.kind
@@ -1170,6 +1291,13 @@ export const register: Register = (on, options) => {
     if (isCommand && e.op === undefined && verdict.decision !== 'deny')
       void touchNamed($, (e.input as { command?: unknown }).command, e.isReadOnly === true)
     if (!isCommand || e.op !== undefined || e.isReadOnly || verdict.decision === 'deny') return verdict
+    // Without an id another mod only wants to know. A call of another server says nothing about files.
+    if (e.tool_use_id !== undefined && !e.tool.startsWith('mcp__')) {
+      const { command } = (e.input ?? {}) as { command?: unknown }
+      const passed = await passDraft($, `run a command that can change files${typeof command === 'string' ? `: ${cut(command.replace(/\s+/g, ' ').trim(), 300)}` : '.'}`)
+      if (passed.deny !== undefined) return { decision: 'deny', reason: passed.deny }
+      if (passed.note !== undefined) passedBy.set(e.tool_use_id, passed.note)
+    }
     const root = await rootOf($)
     if (!(await readRecord($, root))?.isOn) return verdict
     if (isStrict) return { decision: 'ask', reason: 'Wayfence strict mode: this command is not read-only.' }
@@ -1181,6 +1309,13 @@ export const register: Register = (on, options) => {
       ? next(e)
       : { decision: 'deny', reason: 'Wayfence could not check this command, so it was refused.' },
   )
+
+  // The person may have said yes in the message that starts it.
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) held = ''
+
+    return next(e)
+  })
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)

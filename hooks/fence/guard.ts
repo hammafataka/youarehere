@@ -103,7 +103,7 @@ export async function placeOf($: EngineInterface, root: string, given: string): 
   }
 }
 
-const list = (paths: readonly string[], most = 6) =>
+export const list = (paths: readonly string[], most = 6): string =>
   paths.slice(0, most).join(', ') + (paths.length > most ? ` and ${paths.length - most} more` : '')
 
 const EMPTY = Symbol('no commits yet')
@@ -320,6 +320,14 @@ const commandOf = (e: ToolCallInput): string => {
 
 type Next = (e: ToolCallInput) => Promise<ToolCallResult>
 
+/** The result with words for Claude beside it, also where the call was refused. */
+export const withNote = (ran: ToolCallResult, note: string | undefined): ToolCallResult =>
+  note === undefined
+    ? ran
+    : ran.deny === undefined
+      ? { ...ran, context: [...(ran.context ?? []), note] }
+      : { ...ran, deny: `${note}\n${ran.deny}` }
+
 const targetOf = (e: ToolCallInput): string => {
   const { file_path, notebook_path } = e as unknown as { file_path?: unknown; notebook_path?: unknown }
   const path = file_path ?? notebook_path
@@ -349,11 +357,14 @@ export async function guardFile(
   let answer = await ask($, `${question}\n\n${why}\n\nWhat should happen?`, [yes, KEEP_OUT, SHOW])
   if (answer === SHOW) answer = await ask($, `${question}\n\n${why}\n\n${change}\n\nWhat should happen?`, [yes, KEEP_OUT])
   if (answer !== yes) return { deny: refusal(record, name, answer) }
-  if (rel === undefined)
+  if (rel === undefined) {
     await updateRecord($, root, old => ({ ...(old ?? record), extras: [...(old ?? record).extras, path] }))
-  else await notes.changed(await addFiles($, root, [rel]))
 
-  return next(e)
+    return withNote(await next(e), `Wayfence: the person allowed ${path} until the fence is lifted. It is not part of the plan.`)
+  }
+  await notes.changed(await addFiles($, root, [rel]))
+
+  return withNote(await next(e), `Wayfence: the person added ${rel} to the plan. It now belongs to this work, as the other files of the plan do.`)
 }
 
 /** A command that the block stopped at a file: the person says whether the plan should hold it. */
@@ -401,12 +412,15 @@ async function settleRefused(
   }
 }
 
-/** Every other tool: what changed on disk is compared before and after. */
+/**
+ * Every other tool: what changed on disk is compared before and after.
+ * `isWaiting`: a plan may be approved while the call is on its way, and then it is checked as well.
+ */
 export async function guardShell(
-  $: EngineInterface, e: ToolCallInput, next: Next, root: string, notes: Notes,
+  $: EngineInterface, e: ToolCallInput, next: Next, root: string, notes: Notes, isWaiting = false,
 ): Promise<ToolCallResult> {
   // With no git there is nothing to compare; `tool.check` has the person asked.
-  if (!(await readRecord($, root))?.isOn || !(await hasGit($, root))) return next(e)
+  if (!((await readRecord($, root))?.isOn || isWaiting) || !(await hasGit($, root))) return next(e)
   const before = await takeSnapshot($, root)
   if (loose?.root === root) {
     const { last } = loose

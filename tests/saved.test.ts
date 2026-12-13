@@ -110,7 +110,7 @@ describe('what is out of date', () => {
 
 /** A folder of files and a store that outlives the session. */
 const world = (on: On, store = new Map<string, unknown>(), files: Record<string, string> = { 'a.ts': CODE }) => {
-  const w = { store, files, said: [] as string[], isFull: false }
+  const w = { store, files, said: [] as string[], beside: [] as string[], isFull: false }
   const rel = (path: string) => path.replace(`${ROOT}/`, '')
   on('store.get', (_, e) => ({ value: store.get(e.key), version: store.has(e.key) ? 1 : 0 }))
   on('store.set', (_, e) => {
@@ -126,6 +126,11 @@ const world = (on: On, store = new Map<string, unknown>(), files: Record<string,
   on('ui.log', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('session.append', (_, e, next) => {
+    if (e.message.type === 'user') w.beside.push(JSON.stringify(e.message.content))
+
+    return next(e)
+  })
   on('prompt.submit', (_, e) => { w.said.push(e.text); return { text: e.text } as never })
   on('fs.exists', (_, e) => ({ value: rel(e.path) in files }))
   on('fs.read', (_, e) => {
@@ -171,6 +176,15 @@ describe('in a session', () => {
     await ui.press({ key: 'refresh' })
     expect(w.said.at(-1)).toMatch(/Login \(a\.ts\)/)
     expect(w.said.at(-1)).not.toMatch(/Other/)
+    // The map itself goes beside the words: Claude in a new session has never seen it, and the person need not read it.
+    const [{ text: note }] = JSON.parse(w.beside.at(-1)!) as [{ text: string }]
+    expect(JSON.parse(note.split('\n')[1]!)).toEqual({
+      title: 'sign in', arrows: [],
+      boxes: [
+        { id: 'login', label: 'Login', files: ['a.ts'], ref: { path: 'a.ts', symbol: 'login', line: 3 } },
+        { id: 'other', label: 'Other', files: ['a.ts'], ref: { path: 'a.ts', symbol: 'other', line: 9 } },
+      ],
+    })
     await ui.unmount()
   })
   test('the list names them, the newest first', async ($, on) => {

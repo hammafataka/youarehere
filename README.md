@@ -58,6 +58,8 @@ One map of the branch for whoever reviews it. Git says which files changed, and 
 
 The same map, with each box that will change marked `change` or `new` and its exact files listed. Nothing can be edited outside those files once you approve.
 
+Approve with `a` in the map. If you say "go ahead" in the chat instead, Wayfence asks you to confirm at Claude's first change, because the chat reaches Claude and not Wayfence. There you can approve, keep waiting, or go on without the plan.
+
 | Command | What it does |
 | --- | --- |
 | `/map [question]` | Draw a map, or reopen the last one |
@@ -71,12 +73,12 @@ The same map, with each box that will change marked `change` or `new` and its ex
 | `/fence <task>` | Ask Claude for a plan |
 | `/fence` | Reopen the plan |
 | `/fence status` | What is allowed, and what changed outside it |
-| `/fence off`, `/fence on` | Lift the fence, put it back |
+| `/fence off`, `/fence on` | Lift the fence, put it back. `off` also drops a plan you have not approved |
 | `/fence done` | The task is finished: mark the plan done and lift the fence |
 
 If another command already has the name, use `/wayfence-map` and `/wayfence-fence`.
 
-Press Ctrl+X then Tab to move the keyboard into the map:
+These keys work while the map has the keyboard. `/map`, `/map open` and `/fence` give it to the map when you type them. Otherwise press Ctrl+X, then Tab. The dim words beside the keys say where it is now:
 
 | Key | Action |
 | --- | --- |
@@ -138,6 +140,7 @@ A program that brings its own sandbox, such as Chromium in browser tests or `swi
 
 Wayfence keeps an agent from drifting. **It is not a security boundary.**
 
+- While a plan still waits for your yes, a tool of an MCP server that changes files is not stopped.
 - Commands can change files that git ignores, or files outside the repo (Wayfence's own saved plan included), without being noticed.
 - If you edit a file while a command runs, or while one is left running in the background, Wayfence cannot tell your change from Claude's.
 - On a Mac, a command left running keeps the rules it started with, even after you add a file to the plan or lift the fence. Restart it, for example a dev server.

@@ -211,3 +211,10 @@ export const staleWords = (stale: Record<string, Stale> | undefined): string => 
 
   return count === 0 ? '' : `${count} ${count === 1 ? 'box' : 'boxes'} out of date`
 }
+
+/** The map as Claude would send it, without what Wayfence adds. */
+export const asDrawn = ({ title, boxes, arrows, steps }: WayMap): string => {
+  const bare = <T extends { status: unknown }>(list: readonly T[]) => list.map(({ status: _, ...one }) => one)
+
+  return JSON.stringify({ title, boxes: bare(boxes), arrows: bare(arrows), ...(steps ? { steps: bare(steps) } : {}) })
+}

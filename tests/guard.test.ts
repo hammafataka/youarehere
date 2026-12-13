@@ -175,6 +175,15 @@ describe('edits', () => {
     await edit($, 'src/other.ts')
     expect(w.asked.length).toBe(2)
   })
+  test('Claude is told what a yes was for', async ($, on) => {
+    const w = world(on, { answers: ['Add this to the plan', 'Allow this file'] })
+    w.files['/w/notes.md'] = 'n'
+    expect((await edit($, 'src/other.ts')).context?.join()).toMatch(/added src\/other\.ts to the plan/)
+    const out = await $.tool.call({ tool: 'Write', file_path: '/w/notes.md', content: 'x' })
+    expect(out.context?.join()).toMatch(/allowed \/w\/notes\.md[^]*not part of the plan/)
+    // A file that was in the plan from the start needs no words.
+    expect((await edit($, 'src/auth.ts')).context).toBe(undefined)
+  })
   test('the question carries the reason Claude gives, on one line', async ($, on) => {
     const w = world(on, { reason: '"The docs name\n\nthe old URL."' })
     await edit($, 'src/other.ts')
@@ -279,6 +288,7 @@ describe('approving', () => {
     on('ui.focus', { plugin: '*' } as never, () => ({}) as never)
     on('ui.toast', () => ({ value: undefined }) as never)
     on('prompt.submit', (_, e) => ({ text: e.text }) as never)
+    on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   }
 
   test('a change that was asked for is not lost by approving too early', async ($, on) => {
@@ -304,15 +314,133 @@ describe('approving', () => {
     const w = world(on)
     beneath(on)
     await offer($, ['src/other.ts'], 'other')
-    // Until it is approved, the old fence stands.
-    expect((await edit($, 'src/other.ts')).deny).toMatch(/outside the approved plan "login"/)
     const ui = await pane($)
     await ui.press({ key: 'approve' })
-    expect(w.asked.length).toBe(1)
+    expect(w.asked.length).toBe(0)
     expect(kept(w).plan.name).toBe('other')
     expect((await edit($, 'src/other.ts')).deny).toBe(undefined)
     expect((await edit($, 'src/auth.ts')).deny).toMatch(/outside the approved plan "other"/)
     await ui.unmount()
+  })
+
+  // A yes typed in the chat: Claude starts to work while the plan still waits.
+  const YES = 'Approve the plan and go on'
+  const told = (ran: { context?: readonly string[] }) => (ran.context ?? []).join('\n')
+  const start = async ($: Engine, on: On, more: Parameters<typeof world>[1] = {}, files = ['src/auth.ts']) => {
+    const w = world(on, { store: {}, ...more })
+    beneath(on)
+    on('tool.check', () => ({ decision: 'allow' }))
+    await offer($, files)
+
+    return w
+  }
+  test('the first edit asks for the approval, and a yes puts the fence on', async ($, on) => {
+    const w = await start($, on, { answers: [YES] })
+    const ran = await edit($, 'src/auth.ts')
+    expect(w.asked[0]).toMatch(/"login" is not approved[^]*change src\/auth\.ts[^]*1 file: src\/auth\.ts/)
+    expect(ran.deny).toBe(undefined)
+    expect(told(ran)).toMatch(/approved the plan "login"[^]*src\/auth\.ts/)
+    expect(kept(w).isOn).toBe(true)
+    await edit($, 'src/auth.ts')
+    expect(w.asked.length).toBe(1)
+  })
+  test('a yes to the plan is no yes to a file outside it', async ($, on) => {
+    const w = await start($, on, { answers: [YES, 'Keep it out'] })
+    const ran = await edit($, 'src/other.ts')
+    expect(ran.deny).toMatch(/approved the plan "login"[^]*src\/other\.ts is outside the approved plan/)
+    expect(w.ran).toEqual([])
+    expect(kept(w).isOn).toBe(true)
+  })
+  test('a command that can write asks too, and is checked after a yes', async ($, on) => {
+    const w = await start($, on, { answers: [YES, 'Put it back'] })
+    const ran = await bash($, 'echo x > src/other.ts')
+    expect(w.asked[0]).toMatch(/run a command that can change files: echo x > src\/other\.ts/)
+    expect(w.asked[1]).toMatch(/changed a file outside the plan "login"/)
+    expect(ran.deny).toMatch(/approved the plan "login"/)
+    expect(w.files['src/other.ts']).toBe('o')
+  })
+  test('keep waiting refuses the rest of the turn without asking again, and the next turn asks', async ($, on) => {
+    const w = await start($, on, { answers: ['Keep waiting', 'Keep waiting'] })
+    expect((await edit($, 'src/auth.ts')).deny).toMatch(/keep waiting/)
+    expect((await bash($, 'echo x > src/auth.ts')).text).toMatch(/keep waiting/)
+    expect(w.asked.length).toBe(1)
+    await $.turn.start({ turnId: 't2' } as never)
+    expect((await edit($, 'src/auth.ts')).deny).toMatch(/keep waiting/)
+    expect(w.asked.length).toBe(2)
+    expect(w.ran).toEqual([])
+    expect(w.store.has(KEY)).toBe(false)
+  })
+  test('nobody there is a no, and own words are passed on', async ($, on) => {
+    const w = await start($, on, { answers: ['only the webhook file please'] })
+    expect((await edit($, 'src/auth.ts')).deny).toMatch(/only the webhook file please/)
+    expect((await edit($, 'src/auth.ts')).deny).toMatch(/nobody said yes/)
+    expect(w.ran).toEqual([])
+  })
+  test('without the plan Claude goes on, and is not asked about it again', async ($, on) => {
+    const w = await start($, on, { answers: ['Go on without the plan'] })
+    const ran = await edit($, 'src/other.ts')
+    expect(ran.deny).toBe(undefined)
+    expect(told(ran)).toMatch(/dropped the plan "login"/)
+    await edit($, 'src/auth.ts')
+    await bash($, 'echo x > src/auth.ts')
+    expect(w.asked.length).toBe(1)
+    const ui = await pane($)
+    expect((await ui.findAll({ type: 'Text' })).map(one => one.text).join()).toMatch(/dropped/)
+    expect((await ui.findAll({ type: 'Button' })).some(one => one.key === 'approve')).toBe(false)
+    await ui.unmount()
+  })
+  test('an older fence stays when the new plan is dropped', async ($, on) => {
+    const w = await start($, on, { store: { [KEY]: record() }, answers: ['Go on without the plan', 'Keep it out'] }, ['src/other.ts'])
+    expect((await edit($, 'src/other.ts')).deny).toMatch(/outside the approved plan "login"/)
+    expect(w.asked.length).toBe(2)
+  })
+  test('another map on screen does not make the plan go away', async ($, on) => {
+    const w = await start($, on, { answers: [YES] })
+    await $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'how', boxes: [{ id: 'x', label: 'X' }], arrows: [] } as never)
+    expect((await edit($, 'src/auth.ts')).deny).toBe(undefined)
+    expect(w.asked.length).toBe(1)
+    expect(kept(w).isOn).toBe(true)
+  })
+  test('looking, files outside the repo and calls of other servers are not held up', async ($, on) => {
+    const w = await start($, on)
+    w.files['/w/notes.md'] = 'n'
+    await $.tool.call({ tool: 'Read', file_path: `${ROOT}/src/auth.ts` })
+    await $.tool.call({ tool: 'Write', file_path: '/w/notes.md', content: 'x' })
+    await $.tool.check({ tool: 'Bash', input: { command: 'ls' }, tool_use_id: 'a', isReadOnly: true } as never)
+    await $.tool.check({ tool: 'mcp__docs__find', input: {}, tool_use_id: 'b' } as never)
+    // Another mod only wants to know: the person is not asked.
+    await $.tool.check({ tool: 'Bash', input: { command: 'npm i' } } as never)
+    expect(w.asked).toEqual([])
+  })
+  test('a long plan is named by whole paths, and the map has the rest', async ($, on) => {
+    const files = Array.from({ length: 12 }, (_, i) => `src/a-rather-long-folder-name/part-${i + 1}.ts`)
+    const w = await start($, on, { files: Object.fromEntries(['src/auth.ts', ...files].map(file => [file, 'a'])), answers: ['Keep waiting'] }, files)
+    await edit($, files[0]!)
+    expect(w.asked[0]).toMatch(/12 files: [^]*part-8\.ts and 4 more\. All of them are on the map\./)
+  })
+  test('a call beside an open question is told to come back', async ($, on) => {
+    const w = await start($, on, { answers: [YES] })
+    const both = await Promise.all([edit($, 'src/auth.ts'), edit($, 'src/auth.ts')])
+    expect(w.asked.length).toBe(1)
+    expect(both.map(one => one.deny).filter(one => one !== undefined).every(one => /again in a moment/.test(one!))).toBe(true)
+    expect(both.filter(one => one.deny === undefined).length > 0).toBe(true)
+  })
+  test('a change that was asked for is named in the question', async ($, on) => {
+    const w = await start($, on, { answers: ['Keep waiting'] })
+    const ui = await pane($)
+    await ui.press({ key: 'edit' })
+    await ui.input({ key: 'say', text: 'other.ts too', kind: 'submit' })
+    await edit($, 'src/auth.ts')
+    expect(w.asked[0]).toMatch(/other\.ts too[^]*version from before/)
+    await ui.unmount()
+  })
+  test('/fence off drops a waiting plan, so nobody is stuck', async ($, on) => {
+    const w = await start($, on)
+    const off = async () => ((await $.command.run({ command: 'fence', args: 'off' } as never)) as { text: string }).text
+    expect(await off()).toMatch(/"login" is dropped/)
+    expect((await edit($, 'src/other.ts')).deny).toBe(undefined)
+    expect(w.asked).toEqual([])
+    expect(await off()).toMatch(/already off/)
   })
 })
 

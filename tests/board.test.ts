@@ -141,11 +141,14 @@ describe('a board', () => {
       const [texts, keys] = [(await ui.findAll({ type: 'Text' })).map(one => one.text), (await ui.findAll({ type: 'Button' })).map(one => one.key)]
       await ui.unmount()
 
-      return { hint: texts.find(text => text.includes('↑ ↓')), walk: keys.filter(key => key === 'next' || key === 'previous') }
+      return { hint: texts.find(text => text.includes('↑ ↓')), who: texts.find(text => /ctrl\+x|esc/.test(text)), walk: keys.filter(key => key === 'next' || key === 'previous') }
     }
-    expect(await heading(true)).toEqual({ hint: '↑ ↓ walk through', walk: [] })
-    expect(await heading(false)).toEqual({ hint: 'ctrl+x tab, then ↑ ↓', walk: [] })
-    expect(await heading(true, 'desktop')).toEqual({ hint: undefined, walk: ['previous'] })
+    const [mine, chat] = [await heading(true), await heading(false)]
+    expect(mine).toEqual({ hint: '↑ ↓ walk through', who: 'esc to type in the chat     ', walk: [] })
+    expect(chat).toEqual({ hint: '↑ ↓ walk through', who: 'ctrl+x tab to use these keys', walk: [] })
+    // As wide, so the keys do not move with the keyboard.
+    expect(mine.who?.length).toBe(chat.who?.length)
+    expect(await heading(true, 'desktop')).toEqual({ hint: undefined, who: undefined, walk: ['previous'] })
   })
   test('where it does not fit, the list says the steps', async ($, on) => {
     world(on)
