@@ -2,13 +2,13 @@
 
 **One map, shared by you and the agent.** Claude draws its plan as a map in your terminal. You change it by talking, then approve it. If Claude then tries to change a file outside the plan, Wayfence stops it and asks you.
 
-![Claude proposes a plan as a map, it is approved, and an edit outside it is stopped](docs/demo.gif)
+![Claude proposes a plan as a map. A yes in the chat brings up the approval, the boxes turn to done, and a command that would change a file outside the plan is stopped](docs/demo.gif)
 
 Wayfence is a mod for [Claude Code](https://code.claude.com). It runs on your machine: no server, no account, no tracking. It adds about 100 tokens to a request when you are not using it.
 
 ## Install
 
-You need Claude Code 2.1.339 or later (tested on 2.1.358, on macOS). At its prompt:
+You need Claude Code 2.1.358 or later. Tested on macOS only. At its prompt:
 
 ```text
 /plugin install wayfence --marketplace hammafataka/wayfence
@@ -29,6 +29,8 @@ In JavaScript, TypeScript, Python, Java, Go, Rust, C, C++ and PHP it reads the c
 Claude explains in short steps, and the map grows with each one. The boxes stand in the order of the steps, from left to right and then down, so some arrows point up.
 
 One step at a time stands out, marked `●` with its arrows, and the rest is dimmed. The panel below says what that step is about. Up and Down walk through the steps, and moving to a box goes to the step it came with. The line above the panel shows how far you are. A mouse click does the same in Claude Code's fullscreen display; in the normal one only the keys work. If you look back while Claude still explains, you stay where you are; go to the last step to follow along again.
+
+![Login explained in six steps on a board that grows, then a look inside one box](docs/board.gif)
 
 **Come back to a map.** `/map`, `/map list`, `/map open 2`
 
@@ -52,7 +54,11 @@ Not sure which test? `/map run` alone names up to three that mention code on the
 
 One map of the branch for whoever reviews it. Git says which files changed, and Claude groups them: a box is a part of the system, so 70 files still make a small map. Tests, renames and lockfiles go below it, and a file that Claude left out is named as "Not on the map".
 
-`/map pr copy` copies it as text for any pull request. `/map pr post` puts it in the description of the pull request on GitHub, after asking you. Nobody needs Wayfence to read it.
+`/map pr copy` copies it as text for any pull request. Nobody needs Wayfence to read it.
+
+![A branch with 78 changed files as a map of ten boxes, copied as text](docs/pr.gif)
+
+Experimental: `/map pr post` puts it in the description of the pull request on GitHub, after asking you, and `/map pr 12` opens the map from pull request 12. Both were only tested with a stand-in for GitHub.
 
 **Ask for a plan.** `/fence make login faster`
 
@@ -68,8 +74,9 @@ Approve with `a` in the map. If you say "go ahead" in the chat instead, Wayfence
 | `/map run` | Name the tests that fit the open map |
 | `/map list`, `/map open 2` | The maps kept for this folder |
 | `/map pr` | Map what this branch changes |
-| `/map pr copy`, `/map pr post` | Copy that map as text, or put it in the pull request |
-| `/map pr 12` | Open the map in the description of pull request 12 |
+| `/map pr copy` | Copy that map as text |
+| `/map pr post` | Put it in the pull request (experimental) |
+| `/map pr 12` | Open the map in the description of pull request 12 (experimental) |
 | `/fence <task>` | Ask Claude for a plan |
 | `/fence` | Reopen the plan |
 | `/fence status` | What is allowed, and what changed outside it |
