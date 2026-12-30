@@ -10,7 +10,7 @@ const FILES: Record<string, string> = {
 }
 
 const world = (on: On) => {
-  const w = { store: new Map<string, unknown>(), files: { ...FILES }, said: [] as string[], toasts: [] as string[], focused: [] as string[] }
+  const w = { store: new Map<string, unknown>(), files: { ...FILES }, said: [] as string[], told: [] as string[], toasts: [] as string[], focused: [] as string[] }
   const rel = (path: string) => path.replace(`${ROOT}/`, '')
   let now = 0
   on('clock.now', () => ({ value: ++now }))
@@ -23,6 +23,13 @@ const world = (on: On) => {
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('ui.focus', { plugin: '*' } as never, (_: unknown, e: unknown) => { w.focused.push((e as { element?: string }).element ?? ''); return {} as never })
   on('prompt.submit', (_, e) => { w.said.push(e.text); return { text: e.text } as never })
+  // What Claude is told beside the words the person sees.
+  on('session.append', (_, e, next) => {
+    const { type, content } = e.message as unknown as { type: string; content: { text: string }[] }
+    if (type === 'user') w.told.push(content[0]!.text)
+
+    return next(e)
+  })
   on('fs.exists', (_, e) => ({ value: rel(e.path) in w.files }))
   on('fs.read', (_, e) => ({ value: w.files[rel(e.path)] ?? '' }))
   on('fs.stat', (_, e) => {
@@ -58,14 +65,15 @@ describe('zoom', () => {
     await ui.press({ key: 'box:pay' })
     await ui.press({ key: 'zoom' })
     expect(w.said.length).toBe(1)
-    expect(w.said[0]).toMatch(/"PAY"[^]*pay\.ts/)
+    expect(w.said[0]).toBe('Go inside "PAY"')
+    expect(w.told[0]).toMatch(/"PAY" \(pay\.ts\)/)
     expect(await textOf(ui)).toMatch(/Shop > PAY[^]*Claude is working on: PAY/)
-    await draw($, 'How paying works', ['card', 'pay'], { inside: insideOf(w.said[0]!) })
+    await draw($, 'How paying works', ['card', 'pay'], { inside: insideOf(w.told[0]!) })
     expect(await textOf(ui)).toMatch(/map: Shop > PAY\n[^]*CARD/)
 
     await ui.press({ key: 'box:card' })
     await ui.press({ key: 'zoom' })
-    await draw($, 'Card', ['step'], { inside: insideOf(w.said[1]!) })
+    await draw($, 'Card', ['step'], { inside: insideOf(w.told[1]!) })
     expect(await textOf(ui)).toMatch(/map: Shop > PAY > CARD\n[^]*STEP/)
 
     await ui.press({ key: 'back' })
@@ -93,7 +101,7 @@ describe('zoom', () => {
     await ui.press({ key: 'back' })
     expect(await textOf(ui)).toMatch(/map: Shop\n[^]*SHOP/)
     // It shares the id `pay` with the map on screen, which would else make it a new version of that map.
-    const drawn = await draw($, 'Paying', ['card', 'pay'], { inside: insideOf(w.said[0]!) })
+    const drawn = await draw($, 'Paying', ['card', 'pay'], { inside: insideOf(w.told[0]!) })
     expect(String(drawn.result)).toMatch(/Drawn: 2 boxes/)
     expect(await textOf(ui)).toMatch(/map: Shop\n[^]*SHOP/)
     expect(w.toasts.at(-1)).toMatch(/PAY is ready/)
@@ -111,7 +119,7 @@ describe('zoom', () => {
     const ui = await mount($)
     await ui.press({ key: 'box:pay' })
     await ui.press({ key: 'zoom' })
-    await draw($, 'Paying', ['card'], { inside: insideOf(w.said[0]!) })
+    await draw($, 'Paying', ['card'], { inside: insideOf(w.told[0]!) })
     await draw($, 'Paying again', ['card'])
     const maps = w.store.get('maps') as SavedMap[]
     expect(maps.map(one => [one.map.title, one.parent?.box])).toEqual([['Paying again', 'pay'], ['Shop', undefined]])

@@ -7,7 +7,7 @@ const MOST = 95_000
 
 /** The view without what only holds for a moment, small enough for one note. */
 export function fitting(view: View, isOpen: boolean, open: string[], touches: Touch[]): Kept {
-  const { stale: _s, running: _r, mode: _m, waiting: _w, ...lasting } = view
+  const { stale: _s, running: _r, mode: _m, waiting: _w, growing: _g, isIdle: _i, ...lasting } = view
   const { trail: _t, ...alone } = lasting
   const done = touches.filter(touch => touch.kind === 'done')
   for (const one of [lasting, alone]) {

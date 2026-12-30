@@ -174,10 +174,11 @@ describe('in a session', () => {
     expect(text).toMatch(/1 box out of date/)
     expect(text).toMatch(/─ outdated /)
     await ui.press({ key: 'refresh' })
-    expect(w.said.at(-1)).toMatch(/Login \(a\.ts\)/)
-    expect(w.said.at(-1)).not.toMatch(/Other/)
+    expect(w.said.at(-1)).toBe('Update the map "sign in"')
     // The map itself goes beside the words: Claude in a new session has never seen it, and the person need not read it.
     const [{ text: note }] = JSON.parse(w.beside.at(-1)!) as [{ text: string }]
+    expect(note).toMatch(/Changed: Login \(a\.ts\)\./)
+    expect(note).not.toMatch(/Changed:[^]*Other/)
     expect(JSON.parse(note.split('\n')[1]!)).toEqual({
       title: 'sign in', arrows: [],
       boxes: [

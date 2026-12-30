@@ -25,11 +25,13 @@ export const stepOf = (board: Board): number => Math.min(board.at ?? lastOf(boar
 /** The step a box came with, from 0. */
 export const cameWith = (board: Board, box: number): number => board.steps.findIndex(step => box < step.boxes)
 
-/** Looks at one step. Who looks at the last one goes along with those that come. */
+/** Looks at one step. */
 export const lookAt = (board: Board, step: number): Board => {
   const at = Math.max(0, step)
 
-  return { steps: board.steps, ...(at >= lastOf(board) ? {} : { at }) }
+  const { at: _, ...rest } = board
+
+  return { ...rest, ...(at >= lastOf(board) ? {} : { at }) }
 }
 
 /** What a step brought: the place of the first, and the place after the last. */

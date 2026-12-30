@@ -25,6 +25,8 @@ export type WayMap = {
   arrows: Arrow[]
   /** Present on a sequence diagram, which draws these in place of the arrows. */
   steps?: Step[]
+  /** Present on a list, which is drawn in place of the boxes. */
+  recap?: Recap
 }
 
 export type Change = { box: string; kind: 'change' | 'new' | 'removed'; files: string[]; why: string }
@@ -69,11 +71,74 @@ export type Plan = {
   state: 'draft' | 'approved' | 'done' | 'dropped'
 }
 
+/** One commit, as git tells it. */
+export type Commit = { hash: string; at: string; subject: string }
+
+/** The time a list of changes is about. All of it comes from git. */
+export type Past = {
+  /** The time in the person's words. */
+  asked: string
+  /** Its first day. */
+  since: string
+  /** The commit that stood before it, or git's empty tree where the project began in it. */
+  base: string
+  head: string
+  /** Commits since then, without merges and bots. */
+  count: number
+}
+
+/** Something the app does differently now. `count` is of its commits, and `last` the day of the latest. */
+export type Topic = { now: string; commits: string[]; count: number; last: string }
+
+/**
+ * A list to read before the code: what changed in a while, and how the main things work. Its entries are the
+ * boxes of a map that is never drawn, so each one has an inside like any other box: the board that explains it.
+ */
+export type Recap = {
+  about: string
+  /** Missing on a list for somebody new to the project. */
+  past?: Past
+  /** By box. A box that is not here asks how something works. */
+  topics: Record<string, Topic>
+  /** The commits that no topic is about. */
+  rest?: { count: number; bots: number; words: string }
+}
+
+/** One row of code. `was` and `is` are its line before and now. */
+export type CodeRow = { sign: ' ' | '+' | '-'; was: number; is: number; text: string }
+
+/** The code a step stands on. Its text comes from git or the file, never from Claude. */
+export type Snippet = {
+  path: string
+  rows: CodeRow[]
+  /** How many rows changed there in all. */
+  changed: number
+  /** How it stands to the start of the period, where that was asked and git knows. */
+  kind?: 'new' | 'changed'
+  /** What git says of it: the commit that wrote it, or that it did not change. */
+  note: string
+}
+
+export type BoardStep = {
+  words: string
+  boxes: number
+  arrows: number
+  /** How it was at the start of the period. */
+  before?: string
+  /** What goes in and comes out, made up by Claude. */
+  example?: { in: string; out: string }
+  code?: Snippet
+}
+
 /** A map drawn step by step: what was said at each, and how much of the map was there after it. */
 export type Board = {
-  steps: { words: string; boxes: number; arrows: number }[]
-  /** The step the person looks at; without it the last one, also when more come. */
+  steps: BoardStep[]
+  /** The step the person looks at; without it the last one. */
   at?: number
+  /** What it was asked to explain, so that it can be asked again. */
+  ask?: string
+  /** Not all steps have come. */
+  isHalf?: true
 }
 
 /** How a box of an older map stands to the code of today. */
@@ -106,6 +171,8 @@ export type View = {
   /** Set on a map of what a branch changes. */
   review?: Review
   board?: Board
+  /** The board that Claude adds steps to, while it is the one on screen. */
+  growing?: string
   run?: Run
   /** The test command that is running now. */
   running?: string
@@ -119,6 +186,8 @@ export type View = {
   trail?: { map: WayMap; box: string; board?: Board }[]
   /** What Claude was asked for, until a map arrives. */
   waiting?: string
+  /** Claude stopped, and no map came. */
+  isIdle?: true
   /** The change the person asked for in this draft, until Claude offers the plan again. */
   asked?: string
 }
@@ -173,6 +242,10 @@ declare module 'claude-code' {
       insides: Shaped<string[]>
       /** The drawing of all insides of one map, while it runs. */
       inner: Shaped<Inner | null>
+      /** Boards that Claude adds steps to, by the name it knows them by. With `ask` alone, no step is there yet. */
+      growing: Shaped<Record<string, SavedMap | { ask: string }>>
+      /** The time the list that was asked for last is about, or null where it is for somebody new. */
+      asked: Shaped<{ past: Past | null } | null>
     }
   }
 }

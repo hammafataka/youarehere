@@ -1,8 +1,9 @@
 import type { Elements } from 'claude-code'
 
-import type { Board, Box, Change, Ran, Run, Step, Touch, View, WayMap } from '../../types'
+import type { Board, Box, Change, CodeRow, Past, Ran, Recap, Run, Snippet, Step, Touch, View, WayMap } from '../../types'
+import { asDiff, fitted, isWhole, lineOf, MOST_ROWS } from '../recap/history'
 import { boxesOf, broughtBy, cameWith, chosen, stepOf } from './board'
-import { staleWords } from './saved'
+import { nameOf, staleWords } from './saved'
 import { layoutMap, whereOf, type Layout, type Placed } from './layout'
 import { layoutSteps, wrapped, type Sequence } from './sequence'
 import { cells, cut, pad } from './width'
@@ -27,6 +28,7 @@ export type Acts = {
   back: () => Promise<unknown>
   walk: (by: number) => Promise<unknown>
   prepare: () => Promise<unknown>
+  pick: (id: string) => Promise<unknown>
 }
 
 /** A box that stands for code has an inside that can be drawn. */
@@ -37,7 +39,7 @@ export const wayTo = ({ map, trail = [] }: Pick<View, 'map' | 'trail'>): string 
   const [top] = trail
   if (!top) return map?.title ?? ''
 
-  return [top.map.title, ...trail.map(step => step.map.boxes.find(box => box.id === step.box)?.label ?? step.box)].join(' > ')
+  return [nameOf(top), ...trail.map(step => step.map.boxes.find(box => box.id === step.box)?.label ?? step.box)].join(' > ')
 }
 
 export type Scene = {
@@ -47,11 +49,15 @@ export type Scene = {
   /** The approved plan's name, while its fence is on. */
   fence?: string
   columns: number
+  /** Rows the pane may show at once. */
+  rows: number
   isTerminal: boolean
   /** Whether the map has the keyboard. */
   isFocused: boolean
   /** Boxes of this map whose inside is drawn already. */
   ready: ReadonlySet<string>
+  /** Entries of a list that Claude is explaining now. */
+  coming: ReadonlySet<string>
   /** How far the drawing of all insides is, while it runs. */
   preparing?: { done: number; all: number }
 }
@@ -93,7 +99,7 @@ export const activity = (view: View, touches: readonly Touch[]): Map<string, Tou
 }
 
 export const layoutFor = (view: View, columns: number): Layout | undefined =>
-  view.map && !view.map.steps ? layoutMap(view.map, columns, footFor(view), view.board !== undefined) : undefined
+  view.map && !view.map.steps && !view.map.recap ? layoutMap(view.map, columns, footFor(view), view.board !== undefined) : undefined
 
 /** The order that Tab and the arrow keys walk the boxes in. */
 export const orderOf = (view: View, columns: number): string[] =>
@@ -154,6 +160,56 @@ const HERE = '●'
 const READY = 'ready'
 const stepWord = (step: number, isHere: boolean) => (step < 0 ? '' : `${isHere ? `${HERE} ` : ''}step ${step + 1}`)
 
+const LABEL = 8
+type Said = { label: string; text: string }
+
+/** The time that the board on screen is about, where it explains a change. */
+const pastIn = ({ trail }: View): Past | undefined => {
+  const last = trail?.at(-1)
+
+  return last?.map.recap?.topics[last.box] && last.map.recap.past
+}
+
+/** What a step says: how it was and how it is, or what goes in and what comes out. */
+const saidOf = (view: View, board: Board, at: number): Said[] => {
+  const step = board.steps[at]
+  if (!step) return []
+  if (step.before !== undefined) return [{ label: 'before', text: step.before }, { label: 'now', text: step.words }]
+
+  return [
+    { label: pastIn(view) && step.code?.kind === 'new' ? 'new' : '', text: step.words },
+    ...(step.example ? [{ label: 'in', text: step.example.in }, { label: 'out', text: `${step.example.out}  (example)` }] : []),
+  ]
+}
+
+const saidRows = (said: readonly Said[], columns: number) =>
+  said.reduce((sum, one) => sum + wrapped(one.text, one.label === '' ? columns : columns - LABEL).length, 0)
+
+/** Rows of the pane that code may take: enough to read it, and the map stays in sight. */
+const roomFor = (rows: number): number => Math.max(4, Math.min(MOST_ROWS, Math.floor(rows / 4)))
+
+/** The rows of code that fit. A long line goes on in a second row, and no further. */
+const codeFit = (code: Snippet, columns: number, room: number): { rows: CodeRow[]; height: number } => {
+  // The numbers and the sign stand before the code.
+  const width = Math.max(20, columns - 4 - String(Math.max(...code.rows.map(row => Math.max(row.was, row.is)))).length)
+  const tall = (row: CodeRow) => (cells(row.text) > width ? 2 : 1)
+  for (let most = Math.min(room, code.rows.length); ; most--) {
+    const rows = fitted(code.rows, most)
+    const height = rows.reduce((sum, row) => sum + tall(row), 0)
+    // Two hunks have a row between them.
+    if (height <= room || most <= 1) return { rows: rows.map(row => ({ ...row, text: cut(row.text, width * 2 - 12) })), height: height + asDiff(rows).split('\n').filter(line => line.startsWith('@@')).length - 1 }
+  }
+}
+
+const isPlain = (code: Snippet) => code.kind === undefined
+
+/** Where the code of a step is, how much more changed there, and what git says of it. */
+const codeLine = (code: Snippet, shown: readonly CodeRow[]): string => {
+  const more = code.changed - shown.filter(row => row.sign !== ' ').length
+
+  return [`${code.path}:${lineOf({ ...code, rows: [...shown] })}`, ...(more > 0 ? [`${more} more changed ${more === 1 ? 'line' : 'lines'}`] : []), code.note].filter(Boolean).join(' · ')
+}
+
 /** All that a board says about where the person is: the step, the box, what was said, and where it is in the code. */
 const boardWords = (view: View, board: Board, box: Box) => {
   const map = view.map!
@@ -162,7 +218,7 @@ const boardWords = (view: View, board: Board, box: Box) => {
   const place = isGuess(view, box) ? GUESS : [whereOf(box, 60), leadsTo(map, box, view)].filter(Boolean).join(' · ')
 
   return {
-    heading: `${HERE} Step ${at + 1} of ${board.steps.length}${isOwn ? ` · ${box.label}` : ''}`,
+    heading: `${HERE} Step ${at + 1} of ${board.steps.length}${view.growing !== undefined ? ', more coming' : board.isHalf ? ', unfinished' : ''}${isOwn ? ` · ${box.label}` : ''}`,
     said: board.steps[at]?.words ?? '',
     place: isOwn ? place : `${box.label} · ${place}`,
     stale: staleLine(view, box),
@@ -170,9 +226,15 @@ const boardWords = (view: View, board: Board, box: Box) => {
 }
 
 /** Rows of the panel under a board: those of its longest step, so that the map stays where it is. */
-const panelRows = (view: View, columns: number): number => {
+const panelRows = (view: View, columns: number, rows: number): number => {
   const { map, board } = view
   if (!map || !board) return 0
+  if (board.steps.some(step => step.code)) {
+    const tall = board.steps.map((step, at) => saidRows(saidOf(view, board, at), columns) + (step.code ? codeFit(step.code, columns, roomFor(rows)).height + 1 : wrapped(boardWords(view, { ...board, at }, map.boxes[0]!).place, columns).length))
+
+    // While steps still come in, there is room for the ones to come.
+    return Math.max(view.growing === undefined ? 0 : roomFor(rows) + 5, ...tall) + 3
+  }
   const tall = board.steps.flatMap((_, at) =>
     boxesOf(map, board, at).map(id => {
       const words = boardWords(view, { ...board, at }, map.boxes.find(box => box.id === id)!)
@@ -188,6 +250,7 @@ const panelRows = (view: View, columns: number): number => {
 export const plainText = (view: View): string[] => {
   const { map, board } = view
   if (!map) return ['No map yet.']
+  if (map.recap) return [nameOf({ map }), map.recap.about, ...map.boxes.map(box => `- ${box.label}${map.recap!.topics[box.id] ? `: ${map.recap!.topics[box.id]!.now}` : ''}`)]
   const name = (id: string) => map.boxes.find(b => b.id === id)?.label ?? id
 
   return [
@@ -203,7 +266,7 @@ const colourOf = (kind: Change['kind'] | undefined, doing: Touch['kind'] | undef
   (doing !== undefined && doing !== 'done') || kind !== undefined ? BLUE : undefined
 
 export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => {
-  const { Box: Row, Text, Button, Input } = ui
+  const { Box: Row, Text, Button, Input, Code } = ui
   const { view, touches, columns } = scene
   const { plan, review, board, map } = view
   const doing = activity(view, touches)
@@ -213,7 +276,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const header = (
     <Row flexDirection="row" justifyContent="space-between" width={columns}>
       <Text bold wrap="truncate-end">
-        {plan ? `plan: ${plan.name}` : review ? `changes: ${map?.title}` : map || view.trail ? `map: ${wayTo(view)}` : 'Wayfence'}
+        {plan ? `plan: ${plan.name}` : review ? `changes: ${map?.title}` : view.trail?.[0]?.map.recap ? wayTo(view) : map || view.trail ? `map: ${wayTo(view)}` : 'Wayfence'}
       </Text>
       <Row flexDirection="row" flexShrink={0}>
         {review && <Text dimColor>{`${review.pull ? `#${review.pull.number} · ` : ''}${review.files.length} files against ${review.base}`}</Text>}
@@ -226,12 +289,20 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
       </Row>
     </Row>
   )
+  if (map?.recap) return drawList(ui, scene, map, map.recap, acts)
+  const last = view.trail?.at(-1)
+  const back = view.trail && <Button key="back" plain hotkey="b" {...(map ? {} : { autoFocus: true as const })} onPress={() => acts.back()}>{last?.map.recap ? 'back to the list' : 'back up'}</Button>
   if (!map)
     return (
       <Row flexDirection="column">
         {header}
-        <Text dimColor>{view.waiting ? `Claude is working on: ${view.waiting}${scene.preparing ? ` (${scene.preparing.done} of ${scene.preparing.all} insides drawn)` : ''}` : 'No map yet. Try /map how does login work'}</Text>
-        {view.trail && <Row flexDirection="row"><Button key="back" plain hotkey="b" autoFocus onPress={() => acts.back()}>back up</Button></Row>}
+        <Text dimColor>{view.waiting === undefined ? 'No map yet. Try /map how does login work' : view.isIdle ? `Nothing is drawn yet for: ${view.waiting}` : `Claude is working on: ${view.waiting}${scene.preparing ? ` (${scene.preparing.done} of ${scene.preparing.all} insides drawn)` : ''}`}</Text>
+        {back && (
+          <Row flexDirection="row" columnGap={2}>
+            {back}
+            {view.isIdle && last?.map.recap && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>ask again</Button>}
+          </Row>
+        )}
       </Row>
     )
 
@@ -254,10 +325,11 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
     const stale = view.stale?.[one.box.id]
     const ran = view.run?.boxes[one.box.id]
     const colour = colourOf(change?.kind, now) ?? (stale ? ORANGE : (board ? step === here : ran?.isRun) ? BLUE : undefined)
+    const kind = pastIn(view) ? board?.steps[step]?.code?.kind : undefined
     const isDim = board ? colour === undefined && !spoken.has(one.box.id) : ran?.isRun === false
     const last = [...(lines[one.y + one.rows.length + 1] ?? '')]
     const ports = last.flatMap((c, x) => (c !== ' ' && x > one.x && x < one.x + one.width - 1 ? [x - one.x] : []))
-    const rows = boxRows(one, { top: step >= 0 ? stepWord(step, step === here) : wordFor(view, change), bottom: now ?? stale ?? ranWord(ran), end: scene.ready.has(one.box.id) ? READY : '' }, isGuess(view, one.box), ports)
+    const rows = boxRows(one, { top: step >= 0 ? stepWord(step, step === here) : wordFor(view, change), bottom: now ?? stale ?? kind ?? ranWord(ran), end: scene.ready.has(one.box.id) ? READY : '' }, isGuess(view, one.box), ports)
 
     return (
       <Row width={one.width + 1} height={rows.length} flexShrink={0}>
@@ -345,6 +417,10 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const stray = touches.filter(touch => !known.has(touch.path)).at(-1)
   const change = selected && changeOf(view, selected.id)
   const words = board && selected && here >= 0 ? boardWords(view, board, selected) : undefined
+  const code = board?.steps[here]?.code
+  const fit = code && codeFit(code, columns, roomFor(scene.rows))
+  const said = board && board.steps.some(step => step.code) ? saidOf(view, board, here) : undefined
+  const isList = last?.map.recap !== undefined
   /** The line above the panel fills up as the steps go by. */
   const gone = board ? Math.round((columns * (here + 1)) / Math.max(1, board.steps.length)) : 0
   const hint = '↑ ↓ walk through'
@@ -377,7 +453,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
         <Text color={ORANGE}>{`Outside the plan, not accepted: ${scene.open.join(', ')}`}</Text>
       )}
       {words && (
-        <Row flexDirection="column" height={panelRows(view, columns)} flexShrink={0}>
+        <Row flexDirection="column" height={panelRows(view, columns, scene.rows)} flexShrink={0}>
           <Text wrap="truncate-end">
             <Text color={BLUE}>{'━'.repeat(gone)}</Text>
             <Text dimColor>{'─'.repeat(columns - gone)}</Text>
@@ -386,8 +462,14 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
             <Text bold color={BLUE} wrap="truncate-end">{words.heading}</Text>
             {scene.isTerminal && cells(words.heading) + cells(hint) + 2 <= columns && <Text dimColor>{hint}</Text>}
           </Row>
-          <Text>{words.said}</Text>
-          <Text dimColor>{words.place}</Text>
+          {said ? said.map(one => (
+            <Row flexDirection="row" width={columns}>
+              {one.label !== '' && <Row width={LABEL} flexShrink={0}><Text dimColor={one.label !== 'now' && one.label !== 'new'} color={one.label === 'now' || one.label === 'new' ? BLUE : undefined}>{one.label}</Text></Row>}
+              <Row flexGrow={1} flexShrink={1}><Text dimColor={one.label === 'before'}>{one.text}</Text></Row>
+            </Row>
+          )) : <Text>{words.said}</Text>}
+          <Text dimColor wrap={code ? 'truncate-end' : 'wrap'}>{code && fit ? codeLine(code, fit.rows) : words.place}</Text>
+          {code && fit && <Code source={isPlain(code) ? fit.rows.map(row => row.text).join('\n') : asDiff(fit.rows)} path={code.path} {...(isPlain(code) ? { startLine: lineOf(code) } : { format: 'diff' as const })} />}
           {words.stale !== '' && <Text color={ORANGE}>{words.stale}</Text>}
         </Row>
       )}
@@ -414,15 +496,15 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
         <Row flexDirection="row" flexWrap="wrap" columnGap={2}>
           {next}
           {previous}
-          {board ? [open, why, edit] : [edit, why, open]}
-          {!plan && !review && <Button key="zoom" plain hotkey="z" onPress={() => acts.zoom()}>go inside</Button>}
-          {!plan && !review && (scene.preparing || map.boxes.some(box => hasInside(box) && !scene.ready.has(box.id))) && (
+          {isList ? [open, why] : board ? [open, why, edit] : [edit, why, open]}
+          {!plan && !review && !isList && <Button key="zoom" plain hotkey="z" onPress={() => acts.zoom()}>go inside</Button>}
+          {!plan && !review && !isList && (scene.preparing || map.boxes.some(box => hasInside(box) && !scene.ready.has(box.id))) && (
             <Button key="prepare" plain hotkey="i" onPress={() => acts.prepare()}>
               {scene.preparing ? `stop drawing insides (${scene.preparing.done} of ${scene.preparing.all})` : 'draw all insides'}
             </Button>
           )}
-          {view.trail && <Button key="back" plain hotkey="b" onPress={() => acts.back()}>back up</Button>}
-          {view.stale && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>update the map</Button>}
+          {back}
+          {(view.stale || (board?.isHalf && view.growing === undefined)) && <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>{isList || (board?.ask !== undefined && !view.trail) ? 'explain it again' : 'update the map'}</Button>}
           {review && !review.pull && <Button key="copy" plain hotkey="c" onPress={() => acts.copy()}>copy as text</Button>}
           {review && !review.pull && <Button key="post" plain hotkey="p" onPress={() => acts.post()}>put in pull request</Button>}
           {plan?.state === 'draft' && (
@@ -431,6 +513,83 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
           {scene.isTerminal && <Row flexShrink={0}><Text dimColor>{keys}</Text></Row>}
         </Row>
       )}
+    </Row>
+  )
+}
+
+const LISTS = { topics: 'WHAT WORKS DIFFERENTLY NOW', built: 'WHAT WAS BUILT', flows: 'HOW THE MAIN THINGS WORK' }
+
+/** The commits that no entry is about. Nobody judged them, so the list does not either. */
+const restLine = ({ rest }: Recap): string[] =>
+  !rest ? [] : [
+    ...(rest.count > 0 ? [`${rest.count} other ${rest.count === 1 ? 'commit' : 'commits'}: ${rest.words}`] : []),
+    ...(rest.bots > 0 ? [`${rest.bots} ${rest.bots === 1 ? 'commit' : 'commits'} by bots left out`] : []),
+  ]
+
+/** Rows a list needs, so that the pane opens tall enough. */
+export const listRows = ({ map }: View, columns: number): number => {
+  const recap = map?.recap
+  if (!map || !recap) return 0
+  const topics = map.boxes.filter(box => recap.topics[box.id])
+
+  return 6 + wrapped(recap.about, columns).length + topics.reduce((sum, box) => sum + 2 + wrapped(recap.topics[box.id]!.now, columns - 5).length, 0) +
+    (map.boxes.length - topics.length) + (topics.length > 0 ? 2 : 0) + (map.boxes.length > topics.length ? 2 : 0) + restLine(recap).reduce((sum, line) => sum + wrapped(line, columns).length, 1)
+}
+
+/** A list to choose from: an entry for each thing the app does differently, or does at all. */
+const drawList = (ui: Elements['terminal'], scene: Scene, map: WayMap, recap: Recap, acts: Acts) => {
+  const { Box: Row, Text, Button } = ui
+  const { view, columns } = scene
+  const here = chosen(view)?.id
+  const [topics, flows] = [map.boxes.filter(box => recap.topics[box.id]), map.boxes.filter(box => !recap.topics[box.id])]
+  const head = (words: string) => [<Text dimColor>{words}</Text>, <Text dimColor>{'─'.repeat(Math.max(1, columns - 1))}</Text>]
+  const entry = (box: Box) => {
+    const topic = recap.topics[box.id]
+    const isHere = box.id === here
+    const state = scene.coming.has(box.id) ? 'being explained' : scene.ready.has(box.id) ? READY : ''
+    const tail = [state, topic && `${topic.count} ${topic.count === 1 ? 'commit' : 'commits'}, ${topic.last}`].filter(Boolean).join(' · ')
+
+    return (
+      <Button key={boxKey(box.id)} plain label={box.label} {...(isHere ? { autoFocus: true as const } : {})} onPress={() => acts.pick(box.id)}>
+        <Row flexDirection="column" width={columns - 1}>
+          <Row flexDirection="row" justifyContent="space-between">
+            <Row flexShrink={1} flexDirection="row">
+              <Row width={2} flexShrink={0}><Text color={BLUE}>{isHere ? '▸' : ' '}</Text></Row>
+              <Text bold={isHere} color={isHere ? BLUE : undefined}>{box.label}</Text>
+            </Row>
+            <Row flexShrink={0} marginLeft={2}><Text dimColor>{tail}</Text></Row>
+          </Row>
+          {topic && <Row paddingLeft={2} paddingRight={2}><Text dimColor>{topic.now}</Text></Row>}
+          {topic && <Text> </Text>}
+        </Row>
+      </Button>
+    )
+  }
+
+  return (
+    <Row flexDirection="column">
+      <Row flexDirection="row" justifyContent="space-between" width={columns}>
+        <Text bold>{nameOf({ map })}</Text>
+        <Row flexDirection="row" flexShrink={0}>
+          {recap.past && <Text dimColor>{`${recap.past.count} ${recap.past.count === 1 ? 'commit' : 'commits'}`}</Text>}
+          {scene.fence !== undefined && <Text color={BLUE}>{`${recap.past ? ' · ' : ''}fence on (${scene.fence})`}</Text>}
+        </Row>
+      </Row>
+      <Text>{recap.about}</Text>
+      <Row overflowY="scroll" flexDirection="column" marginTop={1}>
+        {topics.length > 0 && head(recap.past && isWhole(recap.past) ? LISTS.built : LISTS.topics)}
+        {topics.map(entry)}
+        {flows.length > 0 && head(LISTS.flows)}
+        {flows.map(entry)}
+        {recap.rest && <Text> </Text>}
+        {restLine(recap).map(line => <Text dimColor>{line}</Text>)}
+      </Row>
+      <Row flexDirection="row" flexWrap="wrap" columnGap={3} marginTop={1}>
+        {scene.isTerminal && <Text color={BLUE}>↑ ↓ choose</Text>}
+        {scene.isTerminal && <Text color={BLUE}>enter explain it</Text>}
+        <Button key="refresh" plain hotkey="r" onPress={() => acts.refresh()}>draw it again</Button>
+        {scene.isTerminal && <Row flexShrink={0}><Text dimColor>{scene.isFocused ? 'esc to type in the chat     ' : 'ctrl+x tab to use these keys'}</Text></Row>}
+      </Row>
     </Row>
   )
 }
@@ -444,7 +603,7 @@ export const stepLine = (map: WayMap, step: Step, i: number): string => {
 /** Rows the words about a box need at most, so the pane opens tall enough. */
 export const footerRows = (view: View, columns: number): number =>
   (view.run && view.map ? wrapped(runLine(view.map, view.run), columns).length : view.failure ? wrapped(view.failure, columns).length : view.running ? 1 : 0) +
-  (view.board ? panelRows(view, columns) : Math.max(
+  (view.board ? panelRows(view, columns, MOST_ROWS * 4) : Math.max(
     2,
     ...(view.map?.boxes ?? []).map(box => {
       const change = changeOf(view, box.id)

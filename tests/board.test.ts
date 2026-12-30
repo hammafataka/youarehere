@@ -22,6 +22,7 @@ const world = (on: On) => {
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('ui.focus', { plugin: '*' } as never, () => ({}) as never)
   on('prompt.submit', (_, e) => { w.said.push(e.text); return { text: e.text } as never })
+  on('turn.complete', () => ({ text: 'done' }) as never)
   on('fs.exists', () => ({ value: true }))
   on('fs.read', () => ({ value: FILE }))
   on('fs.stat', (_, e) => ({ value: { kind: e.path.endsWith('.ts') ? 'file' : 'dir', size: 1, mtimeMs: 1, isLink: false, realPath: e.path } }))
@@ -41,11 +42,15 @@ type Ui = Awaited<ReturnType<typeof mount>>
 const HINT = '\n↑ ↓ walk through'
 const textOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n').replace(HINT, '')
 
+/** Claude has said all it had to say. */
+const finish = ($: Engine, reason = 'answer') => $.turn.complete({ answer: 'done', turnId: 't1', reason } as never)
+/** Three steps, all of them there. */
 const three = async ($: Engine) => {
   await step($, 'A request comes in.', ['route'])
   await step($, 'The service checks the password.', ['login', 'find'], [{ from: 'route', to: 'login' }, { from: 'login', to: 'find' }])
 
-  return step($, 'It signs a token.', ['sign'], [{ from: 'login', to: 'sign' }])
+  await step($, 'It signs a token.', ['sign'], [{ from: 'login', to: 'sign' }])
+  await finish($)
 }
 
 describe('a board', () => {
@@ -56,6 +61,10 @@ describe('a board', () => {
     expect(await textOf(ui)).toMatch(/ROUTE/)
     expect(await textOf(ui)).not.toMatch(/LOGIN/)
     await step($, 'The service checks the password.', ['login'], [{ from: 'route', to: 'login' }])
+    // Everybody reads at their own pace: what is new waits below.
+    expect(await textOf(ui)).toMatch(/─ ● step 1 ─[^]*─ step 2 ─[^]*● Step 1 of 2, more coming · ROUTE\nA request comes in\./)
+    await ui.press({ key: 'box:login' })
+    await finish($)
     expect(await textOf(ui)).toMatch(/─ step 1 ─[^]*─ ● step 2 ─[^]*● Step 2 of 2 · LOGIN\nThe service checks the password\./)
     await ui.unmount()
   })
@@ -77,12 +86,12 @@ describe('a board', () => {
     expect((await drawing()).replace(/\s/g, '')).toBe(home.replace(/\s/g, ''))
     // More comes in while they look back: they stay where they are, and see it come.
     await step($, 'It is kept.', ['keep'], [{ from: 'sign', to: 'keep' }])
-    expect(await textOf(ui)).toMatch(/KEEP[^]*● Step 1 of 4 · ROUTE/)
+    expect(await textOf(ui)).toMatch(/KEEP[^]*● Step 1 of 4, more coming · ROUTE/)
     await ui.press({ key: 'box:keep' })
-    expect(await textOf(ui)).toMatch(/● Step 4 of 4 · KEEP\nIt is kept\./)
-    // At the last step they go along again.
+    expect(await textOf(ui)).toMatch(/● Step 4 of 4, more coming · KEEP\nIt is kept\./)
+    // Also at the last step nobody is pulled along.
     await step($, 'Done.', ['done'], [{ from: 'keep', to: 'done' }])
-    expect(await textOf(ui)).toMatch(/● Step 5 of 5 · DONE\nDone\./)
+    expect(await textOf(ui)).toMatch(/DONE[^]*● Step 4 of 5, more coming · KEEP/)
     await ui.unmount()
   })
   test('the step the person looks at is lit, with its own arrows alone, and the rest is dimmed', async ($, on) => {
@@ -101,6 +110,7 @@ describe('a board', () => {
       }
     }
     // ROUTE to LOGIN and LOGIN to FIND came with step 2, LOGIN to SIGN with step 3.
+    await ui.press({ key: 'box:sign' })
     expect(await looks()).toEqual({ heads: [1, 2], boxes: [['3'], ['1', '2', '2']] })
     await ui.press({ key: 'box:login' })
     expect(await looks()).toEqual({ heads: [2, 1], boxes: [['2', '2'], ['1', '3']] })
@@ -112,6 +122,7 @@ describe('a board', () => {
     const w = world(on)
     await three($)
     const ui = await mount($)
+    await ui.press({ key: 'box:sign' })
     w.scrolled = 0
     await ui.press({ key: 'box:route' })
     expect(await textOf(ui)).toMatch(/─ ● step 1 ─[^]*● Step 1 of 3 · ROUTE\nA request comes in\./)
@@ -129,7 +140,9 @@ describe('a board', () => {
     world(on)
     await three($)
     await step($, 'The answer goes back.', [], [{ from: 'sign', to: 'route' }])
-    const ui = await mount($)
+    await finish($)
+    const ui = await mount($, 90, { surface: 'desktop' })
+    for (let i = 0; i < 3; i++) await ui.press({ key: 'next' })
     expect(await textOf(ui)).toMatch(/● Step 4 of 4\nThe answer goes back\.\nSIGN · /)
     await ui.unmount()
   })
@@ -148,14 +161,14 @@ describe('a board', () => {
     expect(chat).toEqual({ hint: '↑ ↓ walk through', who: 'ctrl+x tab to use these keys', walk: [] })
     // As wide, so the keys do not move with the keyboard.
     expect(mine.who?.length).toBe(chat.who?.length)
-    expect(await heading(true, 'desktop')).toEqual({ hint: undefined, who: undefined, walk: ['previous'] })
+    expect(await heading(true, 'desktop')).toEqual({ hint: undefined, who: undefined, walk: ['next'] })
   })
   test('where it does not fit, the list says the steps', async ($, on) => {
     world(on)
     await three($)
     const ui = await mount($, 20)
     const rows = async () => (await ui.findAll({ type: 'Button' })).map(one => one.text).filter(text => /step \d/.test(text))
-    expect((await rows()).map(row => /^(?:● )?step \d/.exec(row)?.[0])).toEqual(['step 1', 'step 2', 'step 2', '● step 3'])
+    expect((await rows()).map(row => /^(?:● )?step \d/.exec(row)?.[0])).toEqual(['● step 1', 'step 2', 'step 2', 'step 3'])
     await ui.press({ key: 'box:login' })
     expect((await rows()).map(row => /^(?:● )?step \d/.exec(row)?.[0])).toEqual(['step 1', '● step 2', '● step 2', 'step 3'])
     await ui.unmount()
@@ -170,6 +183,8 @@ describe('a board', () => {
     const ui = await mount($)
     expect(await textOf(ui)).not.toMatch(/Step/)
     await $.command.run({ command: 'map', args: 'open 2' } as never)
+    expect(await textOf(ui)).toMatch(/● Step 1 of 3 · ROUTE\nA request comes in\./)
+    await ui.press({ key: 'box:sign' })
     expect(await textOf(ui)).toMatch(/● Step 3 of 3 · SIGN\nIt signs a token\./)
     await ui.unmount()
   })
@@ -179,7 +194,7 @@ describe('a board', () => {
     const refused = await step($, 'Wrong.', [], [{ from: 'route', to: 'nowhere' }])
     expect(String(refused.deny)).toMatch(/names no box: nowhere/)
     const ui = await mount($)
-    expect(await textOf(ui)).toMatch(/Step 3 of 3/)
+    expect(await textOf(ui)).toMatch(/Step 1 of 3/)
     await ui.unmount()
   })
 })

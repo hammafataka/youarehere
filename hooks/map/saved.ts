@@ -133,7 +133,9 @@ export const staleBoxes = (
 /** The list with one more map in it, the newest first, and no longer than it may be. */
 export const keepMaps = (list: readonly SavedMap[], one: SavedMap): SavedMap[] => {
   if (JSON.stringify(one).length > MOST_OF_ONE) return [...list]
-  let kept = [one, ...list.filter(old => old.id !== one.id)]
+  const isSame = (old: SavedMap) => old.id === one.id || (one.parent !== undefined && old.parent?.map === one.parent.map && old.parent.box === one.parent.box)
+  // What was inside a part that is drawn anew goes with it, as its boxes may be others now.
+  let kept = [one, ...list.filter(old => !isSame(old))]
   const drop = (id: string) => {
     const gone = new Set([id])
     for (let before = 0; before !== gone.size; ) {
@@ -183,7 +185,7 @@ export async function saveMap($: EngineInterface, one: SavedMap): Promise<boolea
 
 const DAY = 86_400_000
 
-const ageOf = (from: number, now: number): string => {
+export const ageOf = (from: number, now: number): string => {
   const days = Math.floor((now - from) / DAY)
 
   return days < 1 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
@@ -198,13 +200,19 @@ export const placeIn = (map: string, box: string) => `${map}:${box}`
 export const readPlace = (inside: unknown, maps: readonly WayMap[]): SavedMap['parent'] =>
   maps.flatMap(map => map.boxes.map(box => ({ map: map.id, box: box.id }))).find(place => placeIn(place.map, place.box) === inside)
 
+/** A list says what it is about. Its own title is only for Claude. */
+export const nameOf = ({ map }: Pick<SavedMap, 'map'>): string =>
+  !map.recap ? map.title : map.recap.past ? `What changed since ${map.recap.past.since}` : 'How this project works'
+const sizeOf = ({ map, board }: SavedMap): string =>
+  map.recap ? `${map.boxes.length} ${map.boxes.length === 1 ? 'entry' : 'entries'}` : `${map.boxes.length} ${map.boxes.length === 1 ? 'box' : 'boxes'}${board?.isHalf ? ', unfinished' : ''}`
+
 /** Maps that are not a part of another one, the newest first: `/map open 1` is the first line. */
 export const topMaps = (list: readonly SavedMap[]): SavedMap[] => list.filter(one => one.parent === undefined)
 
 export const listText = (list: readonly SavedMap[], now: number): string =>
   list.length === 0
-    ? 'No saved maps here yet. Try /map how does login work'
-    : [...list.map((one, i) => `${i + 1}. ${one.map.title} (${one.map.boxes.length} boxes, ${ageOf(one.at, now)})`), 'Open one with /map open <number>'].join('\n')
+    ? 'No saved maps here yet. Try /map how does login work, or /map tour'
+    : [...list.map((one, i) => `${i + 1}. ${nameOf(one)} (${sizeOf(one)}, ${ageOf(one.at, now)})`), 'Open one with /map open <number>'].join('\n')
 
 export const staleWords = (stale: Record<string, Stale> | undefined): string => {
   const count = Object.keys(stale ?? {}).length

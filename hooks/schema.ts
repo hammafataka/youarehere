@@ -73,7 +73,36 @@ export const DRAW_MAP = {
         },
       },
       say: { type: 'string', description: 'Only for a whiteboard: one or two sentences for this step. Then boxes and arrows hold only what the step adds.' },
-      inside: { type: 'string', description: 'Only when the person went inside a box: the place they were given, exact' },
+      before: { type: 'string', description: 'Only for a step that explains a change: how it was before, one sentence. Look it up, never guess.' },
+      show: {
+        type: 'object',
+        description: 'Only for a whiteboard: the lines of the file as it is today that show what this step says, 12 at most. Wayfence reads them itself.',
+        properties: { path: { type: 'string' }, from: { type: 'integer' }, to: { type: 'integer' } },
+        required: ['path', 'from', 'to'],
+      },
+      example: {
+        type: 'object',
+        description: 'Only for a whiteboard that follows one example: what goes into this step and what comes out, each a few words with made-up values',
+        properties: { in: { type: 'string' }, out: { type: 'string' } },
+        required: ['in', 'out'],
+      },
+      correct: { type: 'string', description: 'Only for a step that proves wrong what the list says about this entry: the right sentence for the list, at most 30 words' },
+      about: { type: 'string', description: 'Only for a list: one or two sentences on what this app does' },
+      topics: {
+        type: 'array',
+        description: 'Only for a list of what changed, and then without boxes: what the app does differently now, the most important first',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', description: 'What is different now, eight words at most' },
+            now: { type: 'string', description: 'One plain sentence of at most 25 words' },
+            commits: { type: 'array', items: { type: 'string' }, description: 'The short hashes this is made of' },
+          },
+          required: ['title', 'now', 'commits'],
+        },
+      },
+      flows: { type: 'array', items: { type: 'string' }, description: 'Only for a list, and then without boxes: main things that happen in the app, each as a question that starts with What happens when' },
+      inside: { type: 'string', description: 'The part or board this belongs to, exactly as you were given it. Leave it out where you were given none.' },
       steps: {
         type: 'array',
         description: 'Only for a sequence diagram: the messages in time order, between at most 5 boxes, in short words',
@@ -84,7 +113,7 @@ export const DRAW_MAP = {
         },
       },
     },
-    required: ['title', 'boxes'],
+    required: ['title'],
   },
   searchHint: 'map diagram of code, how does it work, sequence',
 }

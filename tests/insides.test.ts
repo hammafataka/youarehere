@@ -159,7 +159,7 @@ describe('drawing all insides', () => {
     await ends($, 'failed')
     for (let i = 0; i < 20 && w.said.length === 0; i++) await textOf(ui)
     expect(w.said.length).toBe(1)
-    expect(w.said[0]).toMatch(/Go inside the box "SIGN"/)
+    expect(w.said[0]).toMatch(/Go inside "SIGN"/)
     await ui.unmount()
   })
   test('many insides at once are all kept', async ($, on) => {

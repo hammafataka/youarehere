@@ -100,8 +100,8 @@ describe('what is kept in the conversation', () => {
     const ui = await mount($)
     await ui.press({ key: 'zoom' })
     await $.turn.complete({ answer: 'done', turnId: 't1' } as never)
-    expect((w.rows.at(-1)!.data as Kept).view?.map?.title).toBe('Sign in')
-    expect((w.rows.at(-1)!.data as Kept).view?.trail).toBe(undefined)
+    const noted = last(w.rows.filter(row => row.name === 'wayfence.view'))
+    expect([noted.view?.map?.title, noted.view?.trail]).toEqual(['Sign in', undefined])
     await ui.unmount()
   })
   test('a note that cannot be kept stops nothing', async ($, on) => {
