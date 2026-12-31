@@ -26,7 +26,7 @@ export async function reasonFor(
       from: agentId === undefined ? {} : { agentId },
       timeoutMs: PATIENCE_MS,
       prompt:
-        `Wayfence stopped to ask the person about ${files}, which is outside the approved plan "${plan}". ${doing}\n\n` +
+        `You Are Here stopped to ask the person about ${files}, which is outside the approved plan "${plan}". ${doing}\n\n` +
         'Tell the person why the task needs this file, in one sentence of at most 25 plain words. ' +
         'Say what goes wrong without it, or say plainly that the task does not need it. ' +
         'Do not argue for a yes. You have no tools here: answer straight away with that sentence and nothing else.',

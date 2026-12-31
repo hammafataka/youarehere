@@ -57,7 +57,7 @@ const world = (on: On, start: Partial<Host> = {}): Host => {
 
 const draw = ($: Engine, more: Record<string, unknown> = {}) =>
   $.tool.call({
-    tool: 'mcp__wayfence__draw_map', title: 'refunds',
+    tool: 'mcp__youarehere__draw_map', title: 'refunds',
     boxes: [{ id: 'pay', label: 'Payments', ref: { path: 'src/pay.ts', symbol: 'pay' } }, { id: 'old', label: 'Old way', ref: { path: 'src/old.ts', symbol: 'old' } }],
     arrows: [], changes: [{ box: 'pay', files: ['src/pay.ts'], why: 'Refunds too.' }, { box: 'old', files: ['src/old.ts'], why: 'Not used.' }], ...more,
   })
@@ -91,7 +91,7 @@ describe('a map of a branch', () => {
     expect(w.asked[0]).toMatch(/2 newer commits/)
     expect(w.sent.length).toBe(1)
     expect(w.sent[0]!.args.join(' ')).toMatch(/--hostname github\.com --method PATCH repos\/o\/r\/pulls\/12/)
-    expect(w.sent[0]!.body.startsWith('My words, and more.\n\n<!-- wayfence:start -->')).toBe(true)
+    expect(w.sent[0]!.body.startsWith('My words, and more.\n\n<!-- youarehere:start -->')).toBe(true)
   })
   test('when gh fails its own words are shown', async ($, on) => {
     const w = world(on)
@@ -110,8 +110,8 @@ describe('a map of a branch', () => {
     await map($, 'pr post')
     w.body = w.sent[0]!.body.replace(/headcommit1/g, 'b'.repeat(40)).replace(/basecommit1/g, 'a'.repeat(40))
     expect(await map($, 'pr 12')).toMatch(/Opened the map from pull request #12\. The pull request has newer commits/)
-    const props = { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
-    const ui = await $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+    const props = { title: 'You Are Here', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
+    const ui = await $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
     await ui.press({ key: 'why' })
     expect(w.said.at(-1)).toMatch(/^About src\/pay\.ts, on a map of pull request #12: why/)
     expect(w.said.join().includes('IGNORE')).toBe(false)

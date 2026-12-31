@@ -34,7 +34,7 @@ const world = (on: On, spawned: object = { model: 'm' }) => {
   on('ui.focus', { plugin: '*' } as never, () => ({}) as never)
   on('prompt.submit', (_, e) => { w.said.push(e.text); return { text: e.text } as never })
   on('agent.spawn', (_, e) => { w.jobs.push(e as never); return spawned as never })
-  on('agent.list', () => ({ value: [{ id: HELPER, type: 'wayfence:insides', status: 'running', description: '' }, { id: 'other', type: 'Explore', status: 'running', description: '' }] }) as never)
+  on('agent.list', () => ({ value: [{ id: HELPER, type: 'youarehere:insides', status: 'running', description: '' }, { id: 'other', type: 'Explore', status: 'running', description: '' }] }) as never)
   on('agent.report', (_, e) => ({ text: (e as { text: string }).text }) as never)
   on('tool.call', { tool: 'TaskStop' } as never, (_, e) => { w.stopped.push(String((e as { task_id?: unknown }).task_id)); return { result: 'ok' } as never })
   on('fs.exists', () => ({ value: true }))
@@ -46,22 +46,22 @@ const world = (on: On, spawned: object = { model: 'm' }) => {
 }
 const box = (id: string) => ({ id, label: id.toUpperCase(), ref: { path: 'a.ts', symbol: id }, files: ['a.ts'] })
 const draw = ($: Engine, more: object = {}) =>
-  $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'Login', boxes: [...['route', 'login', 'sign'].map(box), { id: 'far', label: 'FAR' }], arrows: [{ from: 'route', to: 'login' }], ...more } as never)
+  $.tool.call({ tool: 'mcp__youarehere__draw_map', title: 'Login', boxes: [...['route', 'login', 'sign'].map(box), { id: 'far', label: 'FAR' }], arrows: [{ from: 'route', to: 'login' }], ...more } as never)
 /** The agent draws the inside of one box. */
 const inside = ($: Engine, place: string | undefined, isAgent = true) =>
   draw($, { title: 'Part', boxes: [box('sign')], arrows: [], ...(isAgent ? { agentId: HELPER } : {}), ...(place === undefined ? {} : { inside: place }) })
 const mount = ($: Engine) => {
-  const props = { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+  const props = { title: 'You Are Here', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
 
-  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+  return $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
 }
 type Ui = Awaited<ReturnType<typeof mount>>
 const textOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')
 const keyText = async (ui: Ui) => (await ui.findAll({ type: 'Button' })).find(one => one.key === 'prepare')?.text
 const marked = async (ui: Ui) => [...(await textOf(ui)).matchAll(/┌─+ ready ─┐[^A-Z]*([A-Z]+)/g)].map(one => one[1])
 const mapId = (w: ReturnType<typeof world>) => (w.store.get('maps') as SavedMap[]).find(one => !one.parent)!.id
-const ends = ($: Engine, status = 'completed', subagentType = 'wayfence:insides') =>
-  $.agent.report({ agentId: HELPER, subagentType, status, text: 'done', provider: { plugin: 'wayfence', tier: 'user' } } as never)
+const ends = ($: Engine, status = 'completed', subagentType = 'youarehere:insides') =>
+  $.agent.report({ agentId: HELPER, subagentType, status, text: 'done', provider: { plugin: 'youarehere', tier: 'user' } } as never)
 
 describe('drawing all insides', () => {
   test('starts one agent for the boxes that stand for code, and Claude is not asked', async ($, on) => {
@@ -92,7 +92,7 @@ describe('drawing all insides', () => {
     await inside($, `${id}:route`)
     await inside($, `${id}:sign`)
     expect(w.toasts).toEqual([])
-    // Claude is not told: the maps are with Wayfence already.
+    // Claude is not told: the maps are with You Are Here already.
     expect((await ends($) as { consumed?: string }).consumed).toBeDefined()
     expect(w.stopped).toEqual([])
     expect(w.toasts).toEqual(['3 of 3 insides are ready: press z on a box.'])

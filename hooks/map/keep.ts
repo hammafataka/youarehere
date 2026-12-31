@@ -33,7 +33,7 @@ export async function keepView($: EngineInterface, view: View, isOpen: boolean, 
     const data = fitting(view, isOpen, open, touches)
     const now = `${await $.session.id()} ${JSON.stringify(data)}`
     if (now === said) return
-    const row = await $.session.append({ message: { type: 'system', name: 'wayfence.view', content: [], data } })
+    const row = await $.session.append({ message: { type: 'system', name: 'youarehere.view', content: [], data } })
     if ('deny' in row) throw new Error(String(row.deny))
     said = now
   } catch (error) {
@@ -44,7 +44,7 @@ export async function keepView($: EngineInterface, view: View, isOpen: boolean, 
 /** The last note of this conversation, or nothing where there is none that can be read. */
 export async function keptView($: EngineInterface): Promise<Kept | undefined> {
   try {
-    const rows = await $.session.messages({ name: 'wayfence.view' })
+    const rows = await $.session.messages({ name: 'youarehere.view' })
     const data = 'deny' in rows ? undefined : (rows.at(-1)?.data as Partial<Kept> | undefined)
     if (data?.version !== 1 || !Array.isArray(data.view?.map?.boxes) || !Array.isArray(data.view.map.arrows)) return undefined
     const kept: Kept = { version: 1, isOpen: data.isOpen === true, view: data.view, open: data.open ?? [], touches: data.touches ?? [] }

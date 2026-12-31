@@ -60,7 +60,7 @@ export async function rulesFor(
   if (rules === undefined) return { reason: 'the plan is spread over too much of this repo' }
   if (tried?.rules !== rules) {
     const test = await $.process.run([`${$.plugin.root}${WRAPPER}`, 'exit 0'], {
-      cwd: root, env: { WAYFENCE_PROFILE: rules, CLAUDE_PROJECT_DIR: '' }, timeoutMs: 10_000,
+      cwd: root, env: { YOUAREHERE_PROFILE: rules, CLAUDE_PROJECT_DIR: '' }, timeoutMs: 10_000,
     })
     tried = { rules, works: test.exitCode === 0 }
   }
@@ -72,7 +72,7 @@ export async function rulesFor(
 /** Takes the variables away, unless they are the person's own. */
 export async function dropBlock($: EngineInterface): Promise<void> {
   if ((await $.env.get('CLAUDE_CODE_SHELL_PREFIX'))?.endsWith(WRAPPER)) await $.env.set('CLAUDE_CODE_SHELL_PREFIX', undefined)
-  await $.env.set('WAYFENCE_PROFILE', undefined)
+  await $.env.set('YOUAREHERE_PROFILE', undefined)
 }
 
 /** Runs one allowed command under the rules. The variables stand only while a command is on its way. */
@@ -83,7 +83,7 @@ export async function runBlocked<T>(
   try {
     const isUp = await inLine(async () => {
       const put = [
-        await $.env.set('WAYFENCE_PROFILE', rules),
+        await $.env.set('YOUAREHERE_PROFILE', rules),
         await $.env.set('CLAUDE_CODE_SHELL_PREFIX', `${$.plugin.root}${WRAPPER}`),
       ]
 

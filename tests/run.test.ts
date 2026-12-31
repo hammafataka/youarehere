@@ -179,10 +179,10 @@ describe('in a session', () => {
     return w
   }
   const draw = ($: Engine, more = 'a.js') =>
-    $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 't', boxes: ['pick', 'unused'].map(id => ({ id, label: id.toUpperCase(), ref: { path: 'a.js', symbol: id }, files: ['a.js', more] })), arrows: [{ from: 'pick', to: 'unused', ref: { path: 'a.js', line: 5, symbol: 'add' } }] })
+    $.tool.call({ tool: 'mcp__youarehere__draw_map', title: 't', boxes: ['pick', 'unused'].map(id => ({ id, label: id.toUpperCase(), ref: { path: 'a.js', symbol: id }, files: ['a.js', more] })), arrows: [{ from: 'pick', to: 'unused', ref: { path: 'a.js', line: 5, symbol: 'add' } }] })
   const map = async ($: Engine, args: string) => ((await $.command.run({ command: 'map', args } as never)) as { text?: string }).text ?? ''
   const mount = ($: Engine) =>
-    $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props: { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as never)
+    $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props: { title: 'You Are Here', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as never)
   const settled = async ($: Engine, w: { removed: string[] }) => {
     for (let i = 0; i < 200 && w.removed.length === 0; i++) await map($, 'list')
     await map($, 'list')
@@ -218,7 +218,7 @@ describe('in a session', () => {
   })
   test('on a plan it names a command that opens a map', async ($, on) => {
     const w = world(on)
-    await $.tool.call({ tool: 'mcp__wayfence__propose_plan', name: 'p', task: 't', boxes: [{ id: 'pick', label: 'PICK', ref: { path: 'a.js', symbol: 'pick' }, files: ['a.js'] }], arrows: [], changes: [{ box: 'pick', kind: 'change', files: ['a.js'], why: 'w' }] } as never)
+    await $.tool.call({ tool: 'mcp__youarehere__propose_plan', name: 'p', task: 't', boxes: [{ id: 'pick', label: 'PICK', ref: { path: 'a.js', symbol: 'pick' }, files: ['a.js'] }], arrows: [], changes: [{ box: 'pick', kind: 'change', files: ['a.js'], why: 'w' }] } as never)
     expect(await map($, 'run npx jest')).toMatch(/is a plan[^]*\/map open 1/)
     expect(w.ran).toEqual([])
   })

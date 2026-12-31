@@ -30,22 +30,22 @@ import { marksOf } from './run/marks'
 import { binsOf, commandFor, fetched, namesOf, testsIn, tools } from './run/suggest'
 import { DRAW_MAP, PROPOSE_PLAN } from './schema'
 
-const PANE = 'wayfence'
+const PANE = 'youarehere'
 /** The widest pane worth asking for. The terminal gives at most 45% anyway. */
 const WIDE = 100
 /** While Claude still reads, the width is a guess that suits most maps. */
 const EMPTY = 80
-const OWN: readonly string[] = ['mcp__wayfence__draw_map', 'mcp__wayfence__propose_plan']
+const OWN: readonly string[] = ['mcp__youarehere__draw_map', 'mcp__youarehere__propose_plan']
 
-const viewAtom = atom({ plugin: 'wayfence', key: 'view' } as const, {}, { shape: 'view-1' })
-const draftAtom = atom({ plugin: 'wayfence', key: 'draft' } as const, null, { shape: 'draft-1' })
-const touchesAtom = atom({ plugin: 'wayfence', key: 'touches' } as const, [], { shape: 'touches-1' })
-const openAtom = atom({ plugin: 'wayfence', key: 'open' } as const, [], { shape: 'open-1' })
-const insidesAtom = atom({ plugin: 'wayfence', key: 'insides' } as const, [], { shape: 'insides-1' })
-const innerAtom = atom({ plugin: 'wayfence', key: 'inner' } as const, null, { shape: 'inner-1' })
-const growingAtom = atom({ plugin: 'wayfence', key: 'growing' } as const, {}, { shape: 'growing-1' })
-const askedAtom = atom({ plugin: 'wayfence', key: 'asked' } as const, null, { shape: 'asked-1' })
-const rootAtom = atom({ plugin: 'wayfence', key: 'root' } as const, '', { shape: 'root-1' })
+const viewAtom = atom({ plugin: 'youarehere', key: 'view' } as const, {}, { shape: 'view-1' })
+const draftAtom = atom({ plugin: 'youarehere', key: 'draft' } as const, null, { shape: 'draft-1' })
+const touchesAtom = atom({ plugin: 'youarehere', key: 'touches' } as const, [], { shape: 'touches-1' })
+const openAtom = atom({ plugin: 'youarehere', key: 'open' } as const, [], { shape: 'open-1' })
+const insidesAtom = atom({ plugin: 'youarehere', key: 'insides' } as const, [], { shape: 'insides-1' })
+const innerAtom = atom({ plugin: 'youarehere', key: 'inner' } as const, null, { shape: 'inner-1' })
+const growingAtom = atom({ plugin: 'youarehere', key: 'growing' } as const, {}, { shape: 'growing-1' })
+const askedAtom = atom({ plugin: 'youarehere', key: 'asked' } as const, null, { shape: 'asked-1' })
+const rootAtom = atom({ plugin: 'youarehere', key: 'root' } as const, '', { shape: 'root-1' })
 
 /** The session's project folder, kept while Claude moves to a worktree. */
 let startRoot = ''
@@ -140,7 +140,7 @@ async function restore($: EngineInterface, record: FenceRecord | undefined): Pro
   if (!kept?.view || now.map || now.waiting !== undefined) return false
   let { view } = kept
   if (view.plan && view.plan.state !== 'draft') {
-    // What was approved is read from Wayfence's own copy. The note only says which plan it was.
+    // What was approved is read from You Are Here's own copy. The note only says which plan it was.
     if (record?.plan.approvedAt === undefined || record.plan.approvedAt !== view.plan.approvedAt) return false
     view = { ...view, plan: record.plan, map: record.plan.map }
   }
@@ -161,7 +161,7 @@ async function openPane($: EngineInterface, view: View, isAsked: boolean): Promi
   const columns = Math.max(48, drawn ? drawn.width + 2 : EMPTY, isWide ? WIDE : 0)
   const { isPlaced } = await $.ui.open({
     id: PANE,
-    title: 'Wayfence',
+    title: 'You Are Here',
     rows: Math.min(60, isList ? listRows(view, columns - 2) : (drawn?.height ?? view.map?.boxes.length ?? 1) + 6 + footerRows(view, columns - 2)),
     columns,
     ...(isAsked ? { focus: true as const } : {}),
@@ -329,7 +329,7 @@ async function record($: EngineInterface, command: string): Promise<string> {
   if (map.steps) return 'A sequence diagram has no boxes in the code to show it on. Ask for a map.'
   if (running) return `Still running: ${running}`
   const root = await rootOf($)
-  if (command === '') return `Which test command?${(await testsFor($, map)) || ` Wayfence can record ${KNOWN}, for example /map run npx jest <test file>`}`
+  if (command === '') return `Which test command?${(await testsFor($, map)) || ` You Are Here can record ${KNOWN}, for example /map run npx jest <test file>`}`
   const tool = fetched(command)
   if (tool !== undefined && !(await hasTool($, root, tool)))
     return `Nothing was run: ${tool} is not installed in this project, so npx would download it.${await testsFor($, map)}`
@@ -377,7 +377,7 @@ async function record($: EngineInterface, command: string): Promise<string> {
   void finish()
 
   $.ui.log(`recording: ${job.command}`, { to: 'debug' })
-  const added = job.command === command ? '' : ` Wayfence adds the coverage flags of ${job.runner}.`
+  const added = job.command === command ? '' : ` You Are Here adds the coverage flags of ${job.runner}.`
 
   return `Running: ${command}\nThe map shows which code it went through when it is done.${added} The report goes to a temporary folder, not into the repo.`
 }
@@ -496,7 +496,7 @@ async function drawMap($: EngineInterface, raw: RawMap & RawReview & RawRecap & 
   const trail = before.plan || before.review ? undefined : before.trail
   const last = trail?.at(-1)
   const place = readPlace(raw.inside, [...(trail ?? []).map(step => step.map), ...(old ? [old] : []), ...(await savedMaps($, root)).map(one => one.map)])
-  // Wayfence's own agent draws insides alone. Anything else would take the place of what the person looks at.
+  // You Are Here's own agent draws insides alone. Anything else would take the place of what the person looks at.
   if (isOurs && !place) return failed(['inside has to be one of the places you were given, exactly'])
   if (place && (await listOf($, place))) return failed(['this is explained in steps: send one at a time, with say and show'])
   const isHere = place !== undefined && last !== undefined && place.map === last.map.id && place.box === last.box
@@ -770,7 +770,7 @@ async function postReview($: EngineInterface): Promise<string> {
   const answer = await ask(
     $,
     `Put this map in the description of pull request #${pull.number}, "${cut(pull.title, 80)}" (${pull.url})? ` +
-      `${first.isReplacing ? 'It takes the place of the Wayfence map there.' : 'It goes below what is there.'} All other words stay. ${late}`.trim(),
+      `${first.isReplacing ? 'It takes the place of the You Are Here map there.' : 'It goes below what is there.'} All other words stay. ${late}`.trim(),
     [yes, 'Not now'],
   )
   if (answer !== yes) return 'Nothing was posted.'
@@ -833,7 +833,7 @@ async function proposePlan($: EngineInterface, raw: RawPlan): Promise<ToolCallRe
     result:
       `${summary(map, box => isNewBox({ plan: draft }, box))}. ${count} ${count === 1 ? 'file' : 'files'} would change. ` +
       'Not approved yet: stop here and wait. The person approves it with a in the map, or tells you what to change. ' +
-      'If they say yes in the chat, start: Wayfence asks them to confirm it at your first change.',
+      'If they say yes in the chat, start: You Are Here asks them to confirm it at your first change.',
   }
 }
 
@@ -931,7 +931,7 @@ let isAsking = false
 const passedBy = new Map<string, string>()
 
 /**
- * A plan waits, and Claude starts to work. A yes in the chat reaches Claude and not Wayfence, so without
+ * A plan waits, and Claude starts to work. A yes in the chat reaches Claude and not You Are Here, so without
  * this the work would go on with no fence at all.
  */
 async function passDraft($: EngineInterface, doing: string): Promise<{ deny?: string; note?: string }> {
@@ -939,10 +939,10 @@ async function passDraft($: EngineInterface, doing: string): Promise<{ deny?: st
   if (!draft) return {}
   const { plan, asked } = draft
   const stop = (why: string) => ({
-    deny: `Wayfence stopped this: the plan "${plan.name}" is not approved, and ${why} Change nothing until it is. They approve it with a in the map, or when Wayfence asks again after their next message.`,
+    deny: `You Are Here stopped this: the plan "${plan.name}" is not approved, and ${why} Change nothing until it is. They approve it with a in the map, or when You Are Here asks again after their next message.`,
   })
   if (held === plan.map.id) return stop('the person chose to keep waiting.')
-  if (isAsking) return { deny: `Wayfence held this back: the person is being asked right now whether they approve the plan "${plan.name}". Try this call again in a moment.` }
+  if (isAsking) return { deny: `You Are Here held this back: the person is being asked right now whether they approve the plan "${plan.name}". Try this call again in a moment.` }
   isAsking = true
   try {
     // What gets approved is on screen when the question comes.
@@ -962,13 +962,13 @@ async function passDraft($: EngineInterface, doing: string): Promise<{ deny?: st
       const done = await enact($, plan)
 
       return done
-        ? { note: `Wayfence: the person approved the plan "${plan.name}", and the fence is on. Go ahead with the whole task. Only these files can change: ${files.join(', ')}.` }
+        ? { note: `You Are Here: the person approved the plan "${plan.name}", and the fence is on. Go ahead with the whole task. Only these files can change: ${files.join(', ')}.` }
         : stop('it changed while they were answering, so they have to look at it first.')
     }
     if (answer === WITHOUT) {
       await drop($)
 
-      return { note: `Wayfence: the person dropped the plan "${plan.name}". Go on without it.` }
+      return { note: `You Are Here: the person dropped the plan "${plan.name}". Go on without it.` }
     }
     if (answer === WAIT || answer === undefined) held = plan.map.id
 
@@ -1026,7 +1026,7 @@ async function lift($: EngineInterface, isDone: boolean): Promise<string> {
 
   return isDone
     ? `"${plan.name}" is done and the fence is off. ${NO_YES}${still}`
-    : `The fence is off, so Wayfence stops no more edits. ${NO_YES} /fence on puts it back.${still}`
+    : `The fence is off, so You Are Here stops no more edits. ${NO_YES} /fence on puts it back.${still}`
 }
 
 async function raise($: EngineInterface): Promise<string> {
@@ -1076,22 +1076,22 @@ async function status($: EngineInterface, isStrict: boolean, isBlocking: boolean
 
 const INSIDE_WORDS = 'Three to eight boxes for what happens within it; what lies around it gets two at most.'
 
-/** Wayfence's own agent. It can read and draw, and nothing else. Claude is not offered it. */
-const HELPER = 'wayfence:insides'
+/** You Are Here's own agent. It can read and draw, and nothing else. Claude is not offered it. */
+const HELPER = 'youarehere:insides'
 const HELPER_WORDS =
   'You draw what is inside the boxes of a map of this code, so that a person can go into them without waiting. ' +
-  'For each box you are given, read its code and call mcp__wayfence__draw_map (find it with ToolSearch if you do not have it) once, with inside exactly as it is given for that box, a title of two to four words, boxes and arrows with refs. ' +
+  'For each box you are given, read its code and call mcp__youarehere__draw_map (find it with ToolSearch if you do not have it) once, with inside exactly as it is given for that box, a title of two to four words, boxes and arrows with refs. ' +
   `${INSIDE_WORDS} Read no more than each part needs, and read what several parts need only once. ` +
   'Draw a part as soon as you have read it, and send several calls at once where you can. If a call is refused, fix it once and go on. Write nothing in between. When all are drawn, end with the word done.'
 
 const MAP_WORDS =
-  `Answer it with a map: read the code, then call the Wayfence tool mcp__wayfence__draw_map (find it with ToolSearch). After it, one or two sentences are enough.`
+  `Answer it with a map: read the code, then call the You Are Here tool mcp__youarehere__draw_map (find it with ToolSearch). After it, one or two sentences are enough.`
 
 const LISTED = 400
 
 const REVIEW_WORDS = ({ base, from, head, files }: Branch) =>
   `Map what this branch changes against ${base}, for a reviewer who has not seen it.\n\n` +
-  `Read the changes (git diff ${from.slice(0, 12)} ${head.slice(0, 12)} -- <file>), then call the Wayfence tool mcp__wayfence__draw_map (find it with ToolSearch) with boxes, arrows, changes and routine. ` +
+  `Read the changes (git diff ${from.slice(0, 12)} ${head.slice(0, 12)} -- <file>), then call the You Are Here tool mcp__youarehere__draw_map (find it with ToolSearch) with boxes, arrows, changes and routine. ` +
   'Use 4 to 10 boxes: a box is a part of the system, not a file. Add an unchanged box only where the changes make no sense without it. ' +
   'Put every changed file in one box or in routine. Anything that changes what the code does belongs in a box, even when it is small. After it, one or two sentences are enough.\n\n' +
   `The ${files.length} changed files, from git:\n` +
@@ -1099,7 +1099,7 @@ const REVIEW_WORDS = ({ base, from, head, files }: Branch) =>
   (files.length > LISTED ? `\nand ${files.length - LISTED} more: git diff --name-status ${from.slice(0, 12)} ${head.slice(0, 12)}` : '')
 
 const PLAN_WORDS = (task: string) =>
-  `${task}\n\nDo not edit anything yet. Read the code, then propose a plan with the Wayfence tool mcp__wayfence__propose_plan (find it with ToolSearch), and wait until I approve it.`
+  `${task}\n\nDo not edit anything yet. Read the code, then propose a plan with the You Are Here tool mcp__youarehere__propose_plan (find it with ToolSearch), and wait until I approve it.`
 
 
 const about = (view: View, root: string): string => {
@@ -1108,7 +1108,7 @@ const about = (view: View, root: string): string => {
   if (view.review?.pull) return `About ${filesOf(box, view).join(', ') || 'a box with no files'}, on a map of pull request #${view.review.pull.number}`
   const files = box.files.length > 0 ? ` (${box.files.join(', ')})` : ''
 
-  return `About the box "${box.label}"${files} on the Wayfence ${view.plan ? `plan "${view.plan.name}"` : `map "${view.map?.title}"`}`
+  return `About the box "${box.label}"${files} on the You Are Here ${view.plan ? `plan "${view.plan.name}"` : `map "${view.map?.title}"`}`
 }
 
 async function isHelper($: EngineInterface, agentId: string | undefined): Promise<boolean> {
@@ -1122,8 +1122,8 @@ async function askInside($: EngineInterface, map: WayMap, box: Box): Promise<voi
   await request(
     $,
     `Go inside "${box.label}"`,
-    `It is about the box "${box.label}"${box.files.length > 0 ? ` (${box.files.join(', ')})` : ''} of the Wayfence map "${map.title}". ` +
-      `Read that code, then draw a map of this part alone with mcp__wayfence__draw_map (find it with ToolSearch), with inside "${placeIn(map.id, box.id)}". ` +
+    `It is about the box "${box.label}"${box.files.length > 0 ? ` (${box.files.join(', ')})` : ''} of the You Are Here map "${map.title}". ` +
+      `Read that code, then draw a map of this part alone with mcp__youarehere__draw_map (find it with ToolSearch), with inside "${placeIn(map.id, box.id)}". ` +
       `${INSIDE_WORDS} After it, one or two sentences are enough.`,
     'Pressed go inside on a box of the map',
   )
@@ -1277,9 +1277,9 @@ function actsFor($: EngineInterface): Acts {
       return request($, `${about(view, '')}: ${words}`, BOARD_WORDS(key) + AGAIN, 'Typed about a box on the board')
     }
     const again = view.plan
-      ? ` Then call mcp__wayfence__propose_plan again with the whole plan, name "${view.plan.name}".`
+      ? ` Then call mcp__youarehere__propose_plan again with the whole plan, name "${view.plan.name}".`
       : view.review
-        ? ' Then call mcp__wayfence__draw_map again, with changes and routine, if the map changes.'
+        ? ' Then call mcp__youarehere__draw_map again, with changes and routine, if the map changes.'
         : ' Then draw the map again if it changes.'
     await say($, `${about(view, '')}: ${words}${words.endsWith('.') ? '' : '.'}${again}`, 'Typed about a box on the map')
   },
@@ -1316,7 +1316,7 @@ function actsFor($: EngineInterface): Acts {
       $,
       `Update the map "${map.title}"`,
       `The map as it is now, in the form draw_map takes:\n${asDrawn(map)}\n\nThe code changed since it was drawn.${old.length > 0 ? ` Changed: ${old.join('; ')}.` : ''}${gone.length > 0 ? ` No longer there: ${gone.join('; ')}.` : ''} ` +
-        'Read these again, then draw the whole map again with mcp__wayfence__draw_map. Keep the ids of the boxes that stay.',
+        'Read these again, then draw the whole map again with mcp__youarehere__draw_map. Keep the ids of the boxes that stay.',
       'Pressed update on the map',
     )
   },
@@ -1385,7 +1385,7 @@ async function openFile($: EngineInterface): Promise<void> {
     if (exitCode !== 0) $.ui.toast(`${argv[0]} stopped with code ${exitCode}.`)
   } catch (error) {
     $.ui.log(`could not open ${file}: ${String(error)}`, { to: 'debug' })
-    $.ui.toast(`Could not start "${editor}". Set an editor for Wayfence in /config.`)
+    $.ui.toast(`Could not start "${editor}". Set an editor for You Are Here in /config.`)
   }
 }
 
@@ -1394,14 +1394,14 @@ async function registerCommand($: EngineInterface, name: 'map' | 'fence', descri
     await $.command.register({ name, description, argumentHint })
   } catch {
     // The short name is taken.
-    await $.command.register({ name: `wayfence-${name}`, description, argumentHint })
+    await $.command.register({ name: `youarehere-${name}`, description, argumentHint })
   }
 }
 
 /** What the chat says of one call. While its input still comes in, there may be no name yet. */
 const rowFor = (tool: string, input: Record<string, unknown>, isRunning: boolean, isErrored: boolean): string => {
   const word = (value: unknown) => plain(value, 60)
-  const isPlan = tool === 'mcp__wayfence__propose_plan'
+  const isPlan = tool === 'mcp__youarehere__propose_plan'
   const isList = !Array.isArray(input.boxes) && (Array.isArray(input.topics) || Array.isArray(input.flows))
   const name = isPlan ? word(input.name) : typeof input.say === 'string' ? word(at(Array.isArray(input.boxes) ? input.boxes[0] : undefined, 'label')) || word(input.title) : word(input.title)
   const named = name === '' ? '' : `: ${name}`
@@ -1434,7 +1434,7 @@ export const register: Register = (on, options) => {
     try {
       await update($, innerAtom, () => null)
       await noteInsides($)
-      await $.agent.register({ name: 'insides', description: 'Draws the insides of a Wayfence map', prompt: HELPER_WORDS, tools: ['Read', 'Grep', 'Glob', 'ToolSearch', 'mcp__wayfence__draw_map'], omitClaudeMd: true })
+      await $.agent.register({ name: 'insides', description: 'Draws the insides of a You Are Here map', prompt: HELPER_WORDS, tools: ['Read', 'Grep', 'Glob', 'ToolSearch', 'mcp__youarehere__draw_map'], omitClaudeMd: true })
     } catch (error) {
       $.ui.log(`the insides cannot be drawn ahead: ${String(error)}`, { to: 'debug' })
     }
@@ -1442,7 +1442,7 @@ export const register: Register = (on, options) => {
     return started
   })
 
-  on('command.run', { command: ['map', 'wayfence-map'] }, async ($, e) => {
+  on('command.run', { command: ['map', 'youarehere-map'] }, async ($, e) => {
     const question = e.args.trim()
     if (question === '') {
       const view = await read($, viewAtom)
@@ -1504,7 +1504,7 @@ export const register: Register = (on, options) => {
     return { text: 'Claude is drawing the map.' }
   })
 
-  on('command.run', { command: ['fence', 'wayfence-fence'] }, async ($, e) => {
+  on('command.run', { command: ['fence', 'youarehere-fence'] }, async ($, e) => {
     const task = e.args.trim()
     if (task === 'status') return { text: await status($, isStrict, isBlocking), isTextDisplayOnly: true }
     if (task === 'off') return { text: await lift($, false) }
@@ -1537,7 +1537,7 @@ export const register: Register = (on, options) => {
     if (e.subagentType !== HELPER) return next(e)
     await endInner($)
 
-    return { consumed: 'the maps are with Wayfence already' }
+    return { consumed: 'the maps are with You Are Here already' }
   })
 
   // The fence. If any of this breaks, the answer is no.
@@ -1590,7 +1590,7 @@ export const register: Register = (on, options) => {
     if (!next.called) {
       if (OWN.includes(tool) || LOOKING.includes(tool)) return next(e)
 
-      return { deny: `Wayfence could not check this call (${why}), so it was refused. The person can type /fence off.` }
+      return { deny: `You Are Here could not check this call (${why}), so it was refused. The person can type /fence off.` }
     }
     const ran = await next(e)
     if (ran.deny !== undefined || ran.isReadOnly || FILE_TOOLS.includes(tool) || LOOKING.includes(tool) || OWN.includes(tool))
@@ -1598,7 +1598,7 @@ export const register: Register = (on, options) => {
 
     return {
       deny:
-        `Wayfence could not check what this call changed (${why}). It has already run. ` +
+        `You Are Here could not check what this call changed (${why}). It has already run. ` +
         'Stop, and ask the person to look at git status before anything else.',
     }
   })
@@ -1617,8 +1617,8 @@ export const register: Register = (on, options) => {
       // A command that has started is not started again: a second `next` answers with its result.
     }).catch(($, e, next) => next(e))
 
-  on('tool.call', { tool: 'mcp__wayfence__draw_map' }, async ($, e) => drawMap($, e as unknown as RawMap, await isHelper($, e.agentId)))
-  on('tool.call', { tool: 'mcp__wayfence__propose_plan' }, ($, e) => proposePlan($, e as unknown as RawPlan))
+  on('tool.call', { tool: 'mcp__youarehere__draw_map' }, async ($, e) => drawMap($, e as unknown as RawMap, await isHelper($, e.agentId)))
+  on('tool.call', { tool: 'mcp__youarehere__propose_plan' }, ($, e) => proposePlan($, e as unknown as RawPlan))
 
   // Strict mode, and folders without git, where nothing could be compared.
   on('tool.check', async ($, e, next) => {
@@ -1636,14 +1636,14 @@ export const register: Register = (on, options) => {
     }
     const root = await rootOf($)
     if (!(await readRecord($, root))?.isOn) return verdict
-    if (isStrict) return { decision: 'ask', reason: 'Wayfence strict mode: this command is not read-only.' }
+    if (isStrict) return { decision: 'ask', reason: 'You Are Here strict mode: this command is not read-only.' }
     if (await hasGit($, root)) return verdict
 
-    return { decision: 'ask', reason: 'Wayfence cannot check what this changes, because the folder is not in git.' }
+    return { decision: 'ask', reason: 'You Are Here cannot check what this changes, because the folder is not in git.' }
   }).catch(($, e, next) =>
     e.isReadOnly || !/^(Bash|PowerShell|Monitor|REPL|mcp__.*)$/.test(e.tool) || OWN.includes(e.tool)
       ? next(e)
-      : { decision: 'deny', reason: 'Wayfence could not check this command, so it was refused.' },
+      : { decision: 'deny', reason: 'You Are Here could not check this command, so it was refused.' },
   )
 
   // The person may have said yes in the message that starts it.
@@ -1744,7 +1744,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'ToolResult' }, ($, e, next) => {
     const text = typeof e.props.output === 'string' ? e.props.output : JSON.stringify(e.props.output ?? '')
-    // An error that is not Wayfence's own is the person's to see.
+    // An error that is not You Are Here's own is the person's to see.
     if (!OWN.includes(e.props.tool) || e.props.isExpanded === true || (e.props.isErrored && !/Not drawn\. Fix these/.test(text))) return next(e)
     const { Box } = $.ui.resolve(e)
 

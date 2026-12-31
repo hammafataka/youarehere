@@ -1,0 +1,29 @@
+{
+  "name": "youarehere",
+  "version": "0.1.0",
+  "description": "See how your project works and what changed, as maps in the terminal. Approve a plan, and Claude has to ask before it leaves it.",
+  "license": "MIT",
+  "author": "Mohammed Fataka",
+  "homepage": "https://github.com/hammafataka/youarehere#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hammafataka/youarehere.git"
+  },
+  "bugs": "https://github.com/hammafataka/youarehere/issues",
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "codebase",
+    "map",
+    "recap",
+    "onboarding"
+  ],
+  "files": [
+    ".claude-plugin/plugin.json",
+    ".claude-plugin/marketplace.json",
+    ".claude-plugin/icon.svg",
+    "bin",
+    "hooks",
+    "types"
+  ]
+}

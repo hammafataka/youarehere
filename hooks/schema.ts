@@ -41,7 +41,7 @@ export const DRAW_MAP = {
   title: 'Draw a map',
   description:
     'Draws a map of how code fits together in a pane the person sees and can point at. Read the code first. ' +
-    'Wayfence checks every ref: a box whose symbol is not found is shown as a guess, so never invent one. ' +
+    'You Are Here checks every ref: a box whose symbol is not found is shown as a guess, so never invent one. ' +
     'Use arrows. Only when the person asks for the order of events, or for a sequence diagram, send steps instead. ' +
     'The answer is one short line. Do not draw the map again in your reply.',
   inputSchema: {
@@ -76,7 +76,7 @@ export const DRAW_MAP = {
       before: { type: 'string', description: 'Only for a step that explains a change: how it was before, one sentence. Look it up, never guess.' },
       show: {
         type: 'object',
-        description: 'Only for a whiteboard: the lines of the file as it is today that show what this step says, 12 at most. Wayfence reads them itself.',
+        description: 'Only for a whiteboard: the lines of the file as it is today that show what this step says, 12 at most. You Are Here reads them itself.',
         properties: { path: { type: 'string' }, from: { type: 'integer' }, to: { type: 'integer' } },
         required: ['path', 'from', 'to'],
       },

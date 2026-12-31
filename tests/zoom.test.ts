@@ -45,13 +45,13 @@ const world = (on: On) => {
 
 const draw = ($: Engine, title: string, ids: string[], more: Record<string, unknown> = {}) =>
   $.tool.call({
-    tool: 'mcp__wayfence__draw_map', title, arrows: [], ...more,
+    tool: 'mcp__youarehere__draw_map', title, arrows: [], ...more,
     boxes: ids.map(id => ({ id, label: id.toUpperCase(), ref: { path: id === 'shop' ? 'shop.ts' : 'pay.ts', symbol: id === 'shop' ? 'shop' : 'charge' } })),
   })
 const mount = ($: Engine) => {
-  const props = { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+  const props = { title: 'You Are Here', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
 
-  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+  return $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
 }
 type Ui = Awaited<ReturnType<typeof mount>>
 const textOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')

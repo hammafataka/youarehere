@@ -8,7 +8,7 @@ export type Box = {
   /** Exact repo paths. */
   files: string[]
   ref?: Ref
-  /** Set by Wayfence, never by Claude. */
+  /** Set by You Are Here, never by Claude. */
   status: Status
 }
 
@@ -144,7 +144,7 @@ export type Board = {
 /** How a box of an older map stands to the code of today. */
 export type Stale = 'outdated' | 'gone'
 
-/** A map Wayfence keeps between sessions, outside the repo. */
+/** A map You Are Here keeps between sessions, outside the repo. */
 export type SavedMap = {
   id: string
   /** The folder it was drawn in. */
@@ -209,10 +209,10 @@ export type Kept = {
  */
 export type Touch = { path: string; kind: 'reading' | 'editing' | 'in use' | 'done'; isChanged?: true }
 
-/** Insides that Wayfence's own agent draws beside the conversation. */
+/** Insides that You Are Here's own agent draws beside the conversation. */
 export type Inner = { map: string; todo: string[] }
 
-/** The approved plan the fence follows. Wayfence keeps it outside the repo. */
+/** The approved plan the fence follows. You Are Here keeps it outside the repo. */
 export type FenceRecord = {
   plan: Plan
   isOn: boolean
@@ -221,14 +221,14 @@ export type FenceRecord = {
 }
 
 declare module 'claude-code' {
-  /** Wayfence's own tools. Their arguments are checked by hand, so they stay loose here. */
+  /** You Are Here's own tools. Their arguments are checked by hand, so they stay loose here. */
   interface McpToolInputs {
-    mcp__wayfence__draw_map: Record<string, unknown>
-    mcp__wayfence__propose_plan: Record<string, unknown>
+    mcp__youarehere__draw_map: Record<string, unknown>
+    mcp__youarehere__propose_plan: Record<string, unknown>
   }
 
   interface PluginState {
-    wayfence: {
+    youarehere: {
       view: Shaped<View>
       /** The plan that waits for the person's yes, as it was last shown. */
       draft: Shaped<View | null>

@@ -4,8 +4,8 @@ import { painted } from '../map/paint'
 import { plainText } from '../map/render'
 import { cells, cut } from '../map/width'
 
-const START = '<!-- wayfence:start -->'
-const END = '<!-- wayfence:end -->'
+const START = '<!-- youarehere:start -->'
+const END = '<!-- youarehere:end -->'
 /** What GitHub shows of a code block without a scroll bar. */
 const COLUMNS = 96
 /** GitHub's own limit for a description. */
@@ -42,7 +42,7 @@ export const drawnText = (map: WayMap, review: Review): string => {
   return layout ? painted(layout, box => box.status === 'guess') : plainText({ map, review }).join('\n')
 }
 
-/** Its data, for a Wayfence elsewhere. Nothing in it can end the comment it stands in. */
+/** Its data, for a You Are Here elsewhere. Nothing in it can end the comment it stands in. */
 const dataOf = (map: WayMap, review: Review): string => {
   const { base, from, head, files, changes, routine, missing, strays } = review
   const json = JSON.stringify({
@@ -50,7 +50,7 @@ const dataOf = (map: WayMap, review: Review): string => {
     review: { base, from, head, files, changes, routine, missing, ...(strays ? { strays } : {}) },
   })
 
-  return `<!-- wayfence:data ${json.replace(/[<>]|--/g, found => [...found].map(c => `\\u00${c.charCodeAt(0).toString(16)}`).join(''))} -->`
+  return `<!-- youarehere:data ${json.replace(/[<>]|--/g, found => [...found].map(c => `\\u00${c.charCodeAt(0).toString(16)}`).join(''))} -->`
 }
 
 /** The whole block for a pull request, at most `most` characters long. */
@@ -89,7 +89,7 @@ export const reviewText = (map: WayMap, review: Review, most = MOST_TEXT): strin
       ...loose('Not on the map', review.missing),
       ...(review.strays ? loose(`Outside the approved plan “${plain(review.strays.plan)}”`, review.strays.files) : []),
       ...(hasFiles ? [] : ['The file lists are left out, because GitHub does not take a longer text.']),
-      `<sub>Drawn by Wayfence at ${code(review.head.slice(0, 9))}. The files and counts come from git; the groups and the words are Claude’s.${hasGuess ? ' A dashed box is a guess.' : ''}</sub>`,
+      `<sub>Drawn by You Are Here at ${code(review.head.slice(0, 9))}. The files and counts come from git; the groups and the words are Claude’s.${hasGuess ? ' A dashed box is a guess.' : ''}</sub>`,
       ...(hasData ? [dataOf(map, review)] : []),
       END,
     ].join('\n\n')
@@ -109,7 +109,7 @@ export const putIn = (body: string, block: string): { body: string; isReplacing:
   if (starts === 0 && ends === 0) return { body: text.trim() === '' ? block : `${text.trimEnd()}\n\n${block}`, isReplacing: false }
   const [from, to] = [text.indexOf(START), text.indexOf(END)]
   if (starts !== 1 || ends !== 1 || to < from)
-    return { error: 'The marks around the last Wayfence map in this description are damaged. Remove what is left of it, then try again.' }
+    return { error: 'The marks around the last You Are Here map in this description are damaged. Remove what is left of it, then try again.' }
 
   return { body: text.slice(0, from) + block + text.slice(to + END.length), isReplacing: true }
 }

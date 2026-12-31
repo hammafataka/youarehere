@@ -146,3 +146,14 @@ export const refusedFiles = (output: string, command: string, root: string, file
 
   return [...named]
 }
+
+/** Programs that change the files they are given. */
+const WRITERS = '(?:tee|mv|cp|rm|touch|truncate|ln|install|rsync|patch|(?:sed|perl)\\s[^\\n]*-\\w*i)'
+
+/** Those of the files that the command itself writes to: behind `>`, or given to a program that changes files. */
+export const writtenIn = (command: string, files: readonly string[]): string[] =>
+  files.filter(file => {
+    const name = `(?:[^\\s'"<>|;&]*/)?${file.slice(file.lastIndexOf('/') + 1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=['"\\s;|&)]|$)`
+
+    return new RegExp(`(?:>[|&]?\\s*['"]?|\\b${WRITERS}\\b[^\\n]*[\\s'"])${name}`).test(command)
+  })

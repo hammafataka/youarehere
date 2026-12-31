@@ -1,7 +1,7 @@
 /** The tools that `npx` downloads when the project does not have them. */
 const FETCHED = ['jest', 'vitest', 'mocha']
 
-/** The tool that a command has `npx` start, where it is one Wayfence knows. */
+/** The tool that a command has `npx` start, where it is one You Are Here knows. */
 export const fetched = (command: string): string | undefined => {
   const tool = /^\s*(?:\w+=\S*\s+)*(?:npx|bunx|pnpm\s+dlx)\s+(\S+)/.exec(command)?.[1]
 

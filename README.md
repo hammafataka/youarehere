@@ -2,30 +2,28 @@
 
 <img src=".claude-plugin/icon.svg" width="72" alt="">
 
-# Wayfence
+# You Are Here
 
-**See Claude's plan as a map. Approve it. Know when Claude leaves it.**
+**Find your way in your own code. Keep Claude inside the plan you approved.**
 
-[Install](#install) · [Plans](#plans-and-the-fence) · [Catch up](#catch-up) · [Maps](#maps) · [Pull requests](#pull-requests) · [Commands](#commands) · [Limits](#limits)
+[Install](#install) · [Catch up](#catch-up) · [Maps](#maps) · [Plans](#plans-and-the-fence) · [Pull requests](#pull-requests) · [Commands](#commands) · [Limits](#limits)
 
 </div>
 
-![Claude proposes a plan as a map, it is approved, and a command that would change a file outside the plan is stopped](docs/demo.gif)
+![Five months of an SSH library as a short list, then one entry explained with before, now and the changed lines](docs/recap.gif)
 
-A small fix can quietly turn into a twelve-file change that you only notice in review. Wayfence is a mod for [Claude Code](https://code.claude.com) that makes sure you hear about it first:
+When you build with agents, a project grows faster than you can follow. You Are Here is a mod for [Claude Code](https://code.claude.com) that draws maps in your terminal, right beside the chat:
 
-1. **Claude draws its plan** as a map in your terminal: which parts of the system change, and in which files.
-2. **You approve it,** or say what should be different.
-3. **Claude gets to work.** If it needs a file outside the plan, Wayfence asks you.
-
-You can also use the maps on their own: to catch up on what changed in your project, to understand how something works, or to show a reviewer what a branch does.
+- **What changed?** `/map recap 2 weeks` lists what your app does differently now, and explains each change with before, now and the code.
+- **How does it work?** `/map how does login work` draws the parts and how they connect, and checks them against your code.
+- **What is Claude about to do?** `/fence <task>` shows the plan as a map. You approve it, and Claude has to ask before it changes anything else.
 
 ## Install
 
-You need Claude Code 2.1.358 or later. Wayfence is tested on macOS only.
+You need Claude Code 2.1.358 or later. You Are Here is tested on macOS only.
 
 ```text
-/plugin install wayfence --marketplace hammafataka/wayfence
+/plugin install youarehere --marketplace hammafataka/youarehere
 ```
 
 Then try it in a project you know:
@@ -38,30 +36,11 @@ Then try it in a project you know:
 
 It runs on your computer: no server, no account, no tracking. When you don't use it, it adds about 100 tokens to a request.
 
-## Plans and the fence
-
-`/fence <task>` asks Claude for a plan. Boxes that will change are marked `change` or `new`, and each one lists its exact files. Press `a` to approve, or `e` to ask for something different. While Claude works, the boxes show `reading`, `editing` and `done`.
-
-| When Claude | Wayfence |
-| --- | --- |
-| edits a file in the plan | lets it through, with no extra question |
-| edits a file outside the plan | stops the edit and asks you |
-| runs a command that changes a file outside the plan | on macOS, stops the change and asks you |
-| changes something else through a command | finds it afterwards and offers to put it back |
-
-Each time, you see **why Claude says it needs the file**. You can add it to the plan, keep it out, or look at the code first.
-
-- **It stays on.** The fence survives `/clear`, new sessions and branch switches, until you lift it with `/fence done` or `/fence off`.
-- **It covers subagents too,** in every permission mode. If nobody answers, the answer is no.
-- **It keeps your repo clean.** The plan is stored on your computer, so there is nothing to commit or ignore.
-
 ## Catch up
 
-When you build with agents, a project grows faster than you can follow. `/map recap 2 weeks` reads the commits since then, and lists in plain words what the app does differently now. Other times work too: `yesterday`, `13 december`, `last month`.
+`/map recap 2 weeks` reads the commits since then, and lists in plain words what the app does differently now. Other times work too: `yesterday`, `13 december`, `last month`.
 
 Press <kbd>Enter</kbd> on an entry and Claude explains it step by step: how it was **before**, how it is **now**, and the lines of code that made the difference. You can open several, one after another. Each one says `ready` when it is there.
-
-![Five months of an SSH library as a short list, then one entry explained with before, now and the changed lines](docs/recap.gif)
 
 The code, the dates and what counts as changed come from git. The sentences are Claude's. If Claude finds while explaining that the list said something wrong, it corrects the list.
 
@@ -71,13 +50,13 @@ The code, the dates and what counts as changed come from git. The sentences are 
 
 ### Ask how something works
 
-`/map how does login work` draws the parts and how they connect. Wayfence looks up every place Claude names: a solid box exists in your code, and a dashed one is a guess. Press `o` to open the code at the right line, or `w` to ask why a box is there.
+`/map how does login work` draws the parts and how they connect. You Are Here looks up every place Claude names: a solid box exists in your code, and a dashed one is a guess. Press `o` to open the code at the right line, or `w` to ask why a box is there.
 
 ### Have it explained step by step
 
 `/map board how does login work` builds the map while Claude explains. Walk through it with the arrow keys at your own pace. For each step, the panel below the map says what happens, follows one example, and shows the lines of code that do it.
 
-![Login explained in six steps on a board that grows, then a look inside one box](docs/board.gif)
+![Login explained in seven steps with an example and the code, then a look inside one box](docs/board.gif)
 
 ### Look inside a box
 
@@ -91,13 +70,32 @@ Press `z` for a map of that part alone, and `b` to go back up. Press `i` to have
 
 `/map list` shows the last 12 maps and lists of this folder. If the code behind a box has changed since, the box says `outdated`, and `r` updates the map.
 
+## Plans and the fence
+
+A small fix can quietly turn into a twelve-file change that you only notice in review. `/fence <task>` asks Claude for a plan first. Boxes that will change are marked `change` or `new`, and each one lists its exact files. Press `a` to approve, or `e` to ask for something different. While Claude works, the boxes show `reading`, `editing` and `done`.
+
+![Claude proposes a plan as a map, it is approved, and a command that would change a file outside the plan is stopped](docs/demo.gif)
+
+| When Claude | You Are Here |
+| --- | --- |
+| edits a file in the plan | lets it through, with no extra question |
+| edits a file outside the plan | stops the edit and asks you |
+| runs a command that changes a file outside the plan | on macOS, stops the change and asks you |
+| changes something else through a command | finds it afterwards and offers to put it back |
+
+Each time, you see **why Claude says it needs the file**. You can add it to the plan, keep it out, or look at the code first.
+
+- **It stays on.** The fence survives `/clear`, new sessions and branch switches, until you lift it with `/fence done` or `/fence off`.
+- **It covers subagents too,** in every permission mode. If nobody answers, the answer is no.
+- **It keeps your repo clean.** The plan is stored on your computer, so there is nothing to commit or ignore.
+
 ## Pull requests
 
 `/map pr` turns a branch into one map for the reviewer. A box is a part of the system, not a file, so even 78 changed files stay readable. Tests, renames and lockfiles are listed below the map, and no changed file is left out.
 
 ![A branch with 78 changed files as a map of ten boxes, copied as text](docs/pr.gif)
 
-`/map pr copy` copies it as text for any pull request. Reviewers don't need Wayfence to read it.
+`/map pr copy` copies it as text for any pull request. Reviewers don't need You Are Here to read it.
 
 > **Experimental:** `/map pr post` puts the map in the description of a GitHub pull request, after asking you. `/map pr 12` opens the map from pull request 12.
 
@@ -137,7 +135,7 @@ Press `z` for a map of that part alone, and `b` to go back up. Press `i` to have
 
 ## Limits
 
-Wayfence keeps Claude from drifting. **It is not a security boundary.**
+You Are Here keeps Claude from drifting. **It is not a security boundary.**
 
 - **Linux and Windows:** edits are stopped first, but commands are only checked after they ran.
 - **Commands on macOS:** new files, and what git itself writes, are found afterwards.
@@ -150,10 +148,10 @@ Wayfence keeps Claude from drifting. **It is not a security boundary.**
 - `/fence status` says whether commands are stopped first or checked afterwards, and why. They are also only checked afterwards while Claude Code's own sandbox is on.
 - A program with its own sandbox, such as Chromium in browser tests or `swift build`, may not start while the fence is on. If so, turn off **Stop commands first** in `/config`.
 - A command left running, such as a dev server, keeps the rules it started with. Restart it after the plan changes.
-- If you edit a file yourself while a command runs, Wayfence can't tell your change from Claude's.
-- Without git nothing can be compared, so Wayfence asks before every command that isn't read-only.
+- If you edit a file yourself while a command runs, You Are Here can't tell your change from Claude's.
+- Without git nothing can be compared, so You Are Here asks before every command that isn't read-only.
 - Each folder has one plan, and a new one replaces it. For two tasks at once, use git worktrees.
-- Wayfence checks that a place on a map exists, and with git whether its lines changed. It doesn't check that Claude's words about them are right. Example values are made up by Claude, and marked as examples.
+- You Are Here checks that a place on a map exists, and with git whether its lines changed. It doesn't check that Claude's words about them are right. Example values are made up by Claude, and marked as examples.
 - `/map recap` covers the branch you are on, with your uncommitted changes. Commits by bots are left out, and the others that Claude did not use are named below the list.
 - `/map pr` covers commits only, and tells you how many uncommitted files it left out.
 

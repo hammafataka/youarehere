@@ -32,11 +32,11 @@ const world = (on: On) => {
 }
 const box = (id: string) => ({ id, label: id.toUpperCase(), ref: { path: 'a.ts', symbol: id } })
 const step = async ($: Engine, say: string, ids: string[], arrows: { from: string; to: string }[] = []) =>
-  $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'Login', say, boxes: ids.map(box), arrows })
+  $.tool.call({ tool: 'mcp__youarehere__draw_map', title: 'Login', say, boxes: ids.map(box), arrows })
 const mount = ($: Engine, bodyColumns = 90, { isFocused = true, surface = 'terminal' } = {}) => {
-  const props = { title: 'Wayfence', isFocused, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+  const props = { title: 'You Are Here', isFocused, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
 
-  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface, props } as never)
+  return $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface, props } as never)
 }
 type Ui = Awaited<ReturnType<typeof mount>>
 const HINT = '\n↑ ↓ walk through'
@@ -179,7 +179,7 @@ describe('a board', () => {
     const maps = w.store.get('maps') as SavedMap[]
     expect(maps.map(one => [one.map.boxes.length, one.board?.steps.length])).toEqual([[4, 3]])
     // An ordinary map takes its place on screen, not its steps.
-    await $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'Other', boxes: [{ id: 'x', label: 'X', files: ['a.ts'] }], arrows: [] })
+    await $.tool.call({ tool: 'mcp__youarehere__draw_map', title: 'Other', boxes: [{ id: 'x', label: 'X', files: ['a.ts'] }], arrows: [] })
     const ui = await mount($)
     expect(await textOf(ui)).not.toMatch(/Step/)
     await $.command.run({ command: 'map', args: 'open 2' } as never)

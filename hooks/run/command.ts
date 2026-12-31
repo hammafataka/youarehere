@@ -33,7 +33,7 @@ export const recording = (
   // What is added goes to the last command of a script.
   const runner = runnerIn(body === undefined ? command : body.split(/&&|;|\|\|?/).at(-1)!)
   if (runner === undefined)
-    return { error: `Wayfence can record ${KNOWN}. It does not know the test tool in ${body === undefined ? 'this command' : `the script "${name}": ${body}`}. Try the tool itself, such as /map run npx jest <test file>` }
+    return { error: `You Are Here can record ${KNOWN}. It does not know the test tool in ${body === undefined ? 'this command' : `the script "${name}": ${body}`}. Try the tool itself, such as /map run npx jest <test file>` }
   const names = [...new Set(files.map(file => file.slice(file.lastIndexOf('/') + 1).replace(/[[\](){}!*+@\\]/g, '?')))]
   const flags = {
     jest: [

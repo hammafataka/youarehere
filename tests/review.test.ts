@@ -90,7 +90,7 @@ describe('the text of a pull request map', () => {
   test('words from code notify nobody and cannot leave their place', () => {
     const loud = mapOf(['@octo </summary><b>', 'pay'])
     const text = reviewText(loud, reviewOf([file('src/@octo/`x`.ts')], { changes: [{ box: '@octo </summary><b>', files: ['src/@octo/`x`.ts'], why: 'Ask @octo about #12 --> now' }] }, loud))
-    const outside = text.replace(/```text\n[^]*?```/g, '').replace(/<!-- wayfence:data [^]*? -->/g, '').replace(/(`+)[^\n]*?\1/g, '')
+    const outside = text.replace(/```text\n[^]*?```/g, '').replace(/<!-- youarehere:data [^]*? -->/g, '').replace(/(`+)[^\n]*?\1/g, '')
     expect(outside).toMatch(/Ask @<!-- -->octo about #<!-- -->12/)
     expect(/@octo|#12|<\/summary><b>/.test(outside)).toBe(false)
     expect(text.split('-->').length).toBe(text.split('<!--').length)
@@ -99,13 +99,13 @@ describe('the text of a pull request map', () => {
     const huge = Array.from({ length: 1500 }, (_, i) => file(`src/some/quite/deep/folder/part${i}/file-number-${i}.ts`))
     const text = reviewText(mapOf(['a', 'b']), reviewOf(huge, { changes: [{ box: 'a', files: huge.map(one => one.path), why: 'w' }] }, mapOf(['a', 'b'])), 60_000)
     expect(text.length <= 60_000).toBe(true)
-    expect(text.includes('wayfence:data')).toBe(false)
+    expect(text.includes('youarehere:data')).toBe(false)
     expect(text).toMatch(/file lists are left out/)
   })
 })
 
 describe('putting it in a description', () => {
-  const block = (word: string) => `<!-- wayfence:start -->\n${word}\n<!-- wayfence:end -->`
+  const block = (word: string) => `<!-- youarehere:start -->\n${word}\n<!-- youarehere:end -->`
   test('the first time it goes below what is there', () => {
     expect(putIn('My words.\r\n', block('one'))).toEqual({ body: `My words.\n\n${block('one')}`, isReplacing: false })
     expect(putIn('', block('one'))).toEqual({ body: block('one'), isReplacing: false })
@@ -115,7 +115,7 @@ describe('putting it in a description', () => {
     expect(putIn(body, block('two $&'))).toEqual({ body: `Before\n\n${block('two $&')}\n\nAfter $& $1`, isReplacing: true })
   })
   test('damaged markers stop it', () => {
-    for (const body of ['<!-- wayfence:start --> x', 'x <!-- wayfence:end -->', `${block('a')}\n${block('b')}`, '<!-- wayfence:end --> <!-- wayfence:start -->'])
+    for (const body of ['<!-- youarehere:start --> x', 'x <!-- youarehere:end -->', `${block('a')}\n${block('b')}`, '<!-- youarehere:end --> <!-- youarehere:start -->'])
       expect('error' in putIn(body, block('two'))).toBe(true)
   })
 })
@@ -125,10 +125,10 @@ describe('a map from somebody else', () => {
   const map = mapOf(['pay', 'mail'])
   const review = { ...reviewOf([file('src/pay.ts', { added: 3 }), file('x.lock')], { changes: [{ box: 'pay', files: ['src/pay.ts'], why: 'A --> "b" <b>' }], routine: [{ label: 'Lock', files: ['x.lock'] }] }, map), from: hex('a'), head: hex('b') }
   const withData = (change: (raw: Record<string, never>) => void) => {
-    const raw = JSON.parse(/wayfence:data (.*) -->/.exec(reviewText(map, review))![1]!) as Record<string, never>
+    const raw = JSON.parse(/youarehere:data (.*) -->/.exec(reviewText(map, review))![1]!) as Record<string, never>
     change(raw)
 
-    return `<!-- wayfence:data ${JSON.stringify(raw)} -->`
+    return `<!-- youarehere:data ${JSON.stringify(raw)} -->`
   }
   test('what was written is read back', () => {
     const got = readMap(`Hi\n\n${reviewText(map, review)}`, 'm', '/r')
@@ -148,7 +148,7 @@ describe('a map from somebody else', () => {
   })
   test('a commit that is no commit, and broken data, are refused', () => {
     expect('error' in readMap(withData(raw => Object.assign(raw.review as unknown as object, { head: '--output=/tmp/x' })), 'm', '/r')).toBe(true)
-    expect('error' in readMap('<!-- wayfence:data {"v":1, -->', 'm', '/r')).toBe(true)
-    expect(readMap('Just words', 'm', '/r')).toEqual({ error: 'has no Wayfence map to open.' })
+    expect('error' in readMap('<!-- youarehere:data {"v":1, -->', 'm', '/r')).toBe(true)
+    expect(readMap('Just words', 'm', '/r')).toEqual({ error: 'has no You Are Here map to open.' })
   })
 })

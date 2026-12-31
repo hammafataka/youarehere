@@ -220,7 +220,7 @@ export const staleWords = (stale: Record<string, Stale> | undefined): string => 
   return count === 0 ? '' : `${count} ${count === 1 ? 'box' : 'boxes'} out of date`
 }
 
-/** The map as Claude would send it, without what Wayfence adds. */
+/** The map as Claude would send it, without what You Are Here adds. */
 export const asDrawn = ({ title, boxes, arrows, steps }: WayMap): string => {
   const bare = <T extends { status: unknown }>(list: readonly T[]) => list.map(({ status: _, ...one }) => one)
 

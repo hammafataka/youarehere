@@ -53,7 +53,7 @@ const world = (on: On, given: { store?: Map<string, unknown>; rows?: Row[] } = {
   on('command.run', () => ({ text: HELD }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: 'done' }) as never)
-  on('tool.register', (_, e) => ({ value: { name: `mcp__wayfence__${(e as { name: string }).name}` } }) as never)
+  on('tool.register', (_, e) => ({ value: { name: `mcp__youarehere__${(e as { name: string }).name}` } }) as never)
   on('command.register', () => ({ value: undefined }) as never)
   on('agent.register', () => ({ value: undefined }) as never)
   on('ui.status', () => ({ value: undefined }))
@@ -101,7 +101,7 @@ const world = (on: On, given: { store?: Map<string, unknown>; rows?: Row[] } = {
 type World = ReturnType<typeof world>
 
 const run = async ($: Engine, args: string) => String((await $.command.run({ command: 'map', args } as never)).text)
-const call = ($: Engine, input: object) => $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'T', ...input } as never)
+const call = ($: Engine, input: object) => $.tool.call({ tool: 'mcp__youarehere__draw_map', title: 'T', ...input } as never)
 const TOPICS = [
   { title: 'A push finds its book', now: 'Books are found by name.', commits: ['1111111'] },
   { title: 'Books arrive by themselves', now: 'Nobody adds them by hand.', commits: [TWO] },
@@ -115,9 +115,9 @@ const placeOf = (w: World) => /inside "([^"]+)"/.exec(w.told.at(-1)!)![1]!
 const begin = ($: Engine, text = '') => $.turn.start({ turnId: 't1', text } as never)
 const finish = ($: Engine, reason = 'answer') => $.turn.complete({ answer: 'done', turnId: 't1', reason } as never)
 const mount = ($: Engine, bodyColumns = 90, bodyRows = 40) => {
-  const props = { title: 'Wayfence', isFocused: true, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows }, view: {} }
+  const props = { title: 'You Are Here', isFocused: true, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows }, view: {} }
 
-  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+  return $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
 }
 type Ui = Awaited<ReturnType<typeof mount>>
 const textOf = async (ui: Ui) => (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')
@@ -240,7 +240,7 @@ describe('/map recap', () => {
   })
 })
 
-describe('what Wayfence says of the lines of a step', () => {
+describe('what You Are Here says of the lines of a step', () => {
   const says = async ($: Engine, w: World, more: object) => {
     const ui = await mount($)
     if ((await ui.findAll({ key: 'box:topic-1' })).length > 0) await ui.press({ key: 'box:topic-1' })
@@ -348,7 +348,7 @@ describe('an entry of a list', () => {
     await finish($)
     expect(w.toasts.at(-1)).toMatch(/A push finds its book" is explained/)
     // The turn that ended was about the first. The second is still on its way, and what Claude needs for it goes ahead of it.
-    expect(w.told.at(-1)).toMatch(/^This comes from Wayfence and belongs to the request "Explain what changed: Books arrive by themselves"/)
+    expect(w.told.at(-1)).toMatch(/^This comes from You Are Here and belongs to the request "Explain what changed: Books arrive by themselves"/)
     const ahead = w.told.length
     expect(await textOf(ui)).toMatch(/Claude is working on: Books arrive/)
     await begin($, w.said.at(-1))
@@ -544,7 +544,7 @@ describe('a list later on', () => {
   test('the next process of the session finds it in the conversation', async ($, on) => {
     const w = world(on)
     await listed($)
-    const note = w.rows.filter(row => row.name === 'wayfence.view').at(-1)!.data as Kept
+    const note = w.rows.filter(row => row.name === 'youarehere.view').at(-1)!.data as Kept
     expect(note.view?.map?.recap?.about).toBe('It publishes books.')
   })
   test('an entry that waits does not wipe the note', async ($, on) => {
@@ -552,7 +552,7 @@ describe('a list later on', () => {
     await listed($)
     const ui = await mount($)
     await ui.press({ key: 'box:topic-1' })
-    const note = w.rows.filter(row => row.name === 'wayfence.view').at(-1)!.data as Kept
+    const note = w.rows.filter(row => row.name === 'youarehere.view').at(-1)!.data as Kept
     expect(note.view?.map?.recap?.about).toBe('It publishes books.')
     await ui.unmount()
   })
@@ -643,7 +643,7 @@ describe('the panel', () => {
 
 describe('the chat', () => {
   const row = async ($: Engine, props: object, component = 'ToolUse') => {
-    const ui = await $.ui.mount({ plugin: 'wayfence', component, requestId: 'r1', surface: 'terminal', props: { tool_use_id: 'r1', tool: 'mcp__wayfence__draw_map', isRunning: false, isErrored: false, isInterrupted: false, input: {}, ...props } } as never)
+    const ui = await $.ui.mount({ plugin: 'youarehere', component, requestId: 'r1', surface: 'terminal', props: { tool_use_id: 'r1', tool: 'mcp__youarehere__draw_map', isRunning: false, isErrored: false, isInterrupted: false, input: {}, ...props } } as never)
     const text = (await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')
     await ui.unmount()
 
@@ -652,14 +652,14 @@ describe('the chat', () => {
   test('has one quiet line for each call, also while it is written and when it is refused', async ($, on) => {
     world(on)
     // Before Claude has written anything of it, it is not there yet.
-    expect([await row($, { input: {} }), await row($, { tool: 'mcp__wayfence__propose_plan', input: {} })]).toEqual(['  ○ Drawing', '  ○ Drawing the plan'])
+    expect([await row($, { input: {} }), await row($, { tool: 'mcp__youarehere__propose_plan', input: {} })]).toEqual(['  ○ Drawing', '  ○ Drawing the plan'])
     expect(await row($, { isRunning: true })).toBe('  ○ Drawing')
     expect(await row($, { isRunning: true, input: { title: 'Login' } })).toBe('  ○ Drawing: Login')
     expect(await row($, { input: { title: 'Login', say: 'x', boxes: [{ label: 'Route' }] } })).toBe('  ● On the board: Route')
     expect(await row($, { input: { title: 'Login', boxes: [] } })).toBe('  ● Map: Login · /map opens it')
     expect(await row($, { input: { title: 'x', topics: [] } })).toBe('  ● The list is ready · /map opens it')
     expect(await row($, { isErrored: true, input: { title: 'Login' } })).toBe('  ○ Not drawn yet: Login')
-    expect(await row($, { tool: 'mcp__wayfence__propose_plan', input: { name: 'login' } })).toBe('  ● Plan: login · /fence opens it')
+    expect(await row($, { tool: 'mcp__youarehere__propose_plan', input: { name: 'login' } })).toBe('  ● Plan: login · /fence opens it')
   })
   test('what only Claude has to read is left out, but not an error of another kind', async ($, on) => {
     world(on)
@@ -673,7 +673,7 @@ describe('the chat', () => {
     await listed($)
     const ui = await mount($)
     await ui.press({ key: 'box:flow-1' })
-    expect(w.said[0]).toMatch(/^What happens when somebody reads a page\?\n\n[^]*mcp__wayfence__draw_map/)
+    expect(w.said[0]).toMatch(/^What happens when somebody reads a page\?\n\n[^]*mcp__youarehere__draw_map/)
     await ui.unmount()
   })
   test('a plan is never asked for out of sight', async ($, on) => {

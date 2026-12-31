@@ -16,9 +16,9 @@ const [LABEL, TITLE, WHY, BRANCH] = [60, 80, 300, 100]
  * status starts as a guess, and a path that leads out of the repo is dropped.
  */
 export const readMap = (body: string, id: string, root: string): { map: WayMap; review: Review } | { error: string } => {
-  const [, json] = /<!-- wayfence:data (\{[^\n]*\}) -->/.exec(body) ?? []
-  if (json === undefined) return { error: 'has no Wayfence map to open.' }
-  const broken = { error: 'has a Wayfence map that cannot be read.' }
+  const [, json] = /<!-- youarehere:data (\{[^\n]*\}) -->/.exec(body) ?? []
+  if (json === undefined) return { error: 'has no You Are Here map to open.' }
+  const broken = { error: 'has a You Are Here map that cannot be read.' }
   let raw: unknown
   try {
     raw = JSON.parse(json)

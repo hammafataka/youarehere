@@ -30,7 +30,7 @@ type World = {
   ran: string[]
   isGitBroken: boolean
   isStoreBroken: boolean
-  /** What Wayfence remembers between sessions. */
+  /** What You Are Here remembers between sessions. */
   store: Map<string, unknown>
   /** What Claude says when asked why; `undefined` is no answer. */
   reason?: string
@@ -74,7 +74,7 @@ const world = (on: On, { store: kept, ...start }: Partial<Omit<World, 'store'>> 
 
     return { value: text }
   })
-  // No `fs.write` here on purpose: Wayfence puts nothing in the repo, and a try fails the test.
+  // No `fs.write` here on purpose: You Are Here puts nothing in the repo, and a try fails the test.
   on('fs.remove', (_, e) => { delete w.files[rel(e.path)]; return { value: undefined } })
   on('fs.stat', (_, e) => {
     const path = resolve(e.path)
@@ -127,11 +127,13 @@ const world = (on: On, { store: kept, ...start }: Partial<Omit<World, 'store'>> 
     w.ran.push('Bash')
     w.shells.push({ ...w.env })
     const [, file] = /^try (.*)/.exec(command) ?? []
-    const rules = w.env.WAYFENCE_PROFILE ?? ''
+    const rules = w.env.YOUAREHERE_PROFILE ?? ''
     if (file !== undefined && rules.includes(`"${ROOT}/${file}"`))
       return { isError: true as const, result: '', text: `Exit code 1\nzsh:1: operation not permitted: ${file}` } as never
     const [, named] = /^(?:grep|despite) (.*)/.exec(command) ?? []
     if (named !== undefined) return { result: {}, text: `rm: ${named}: Operation not permitted` } as never
+    const [, passed] = /^echo x >> (\S+); echo done$/.exec(command) ?? []
+    if (passed !== undefined && rules.includes(`"${ROOT}/${passed}"`)) return { result: {}, text: `(eval):1: operation not permitted: ${passed}\ndone` } as never
     const written = file ?? (command.startsWith('echo ') ? command.split('> ')[1] : undefined)
     if (written !== undefined) w.files[written] = 'x'
     if (command.startsWith('break')) w.isGitBroken = true
@@ -229,10 +231,10 @@ describe('edits', () => {
     expect((await edit($, 'src/third.ts')).deny).toMatch(/outside the approved plan/)
   })
   test('a plan file left from an earlier version is a file like any other', async ($, on) => {
-    const old = { '.wayfence/plan.json': '{}' }
+    const old = { '.youarehere/plan.json': '{}' }
     const w = world(on, { files: { ...old, 'src/auth.ts': 'a' }, committed: { ...old, 'src/auth.ts': 'a' } })
-    expect((await edit($, '.wayfence/plan.json')).deny).toMatch(/outside the approved plan/)
-    expect((await bash($, 'echo x > .wayfence/plan.json')).deny).toMatch(/not accepted/)
+    expect((await edit($, '.youarehere/plan.json')).deny).toMatch(/outside the approved plan/)
+    expect((await bash($, 'echo x > .youarehere/plan.json')).deny).toMatch(/not accepted/)
     expect((await edit($, 'src/auth.ts')).deny).toBe(undefined)
     expect(w.asked.length).toBe(2)
   })
@@ -247,7 +249,7 @@ describe('edits', () => {
     expect((await edit($, 'src/other.ts')).deny).toMatch(stands)
     expect(w.files['src/other.ts']).toBe('o')
   })
-  test('/fence off, on and done change only what Wayfence remembers', async ($, on) => {
+  test('/fence off, on and done change only what You Are Here remembers', async ($, on) => {
     const w = world(on)
     const fence = async (args: string) => ((await $.command.run({ command: 'fence', args } as never)) as { text?: string }).text ?? ''
     expect(await fence('status')).toMatch(/on for "login"[^]*src\/auth\.ts/)
@@ -277,12 +279,12 @@ describe('edits', () => {
 describe('approving', () => {
   const offer = ($: Engine, files: string[], name = 'login') =>
     $.tool.call({
-      tool: 'mcp__wayfence__propose_plan', name, task: name,
+      tool: 'mcp__youarehere__propose_plan', name, task: name,
       boxes: [{ id: 'auth', label: 'Auth', files }], arrows: [],
       changes: [{ box: 'auth', kind: 'change', files, why: 'faster' }],
     } as never)
-  const props = { title: 'Wayfence', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
-  const pane = ($: Engine) => $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+  const props = { title: 'You Are Here', isFocused: true, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
+  const pane = ($: Engine) => $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
   const beneath = (on: On) => {
     on('ui.open', () => ({ value: { isPlaced: true } }) as never)
     on('ui.focus', { plugin: '*' } as never, () => ({}) as never)
@@ -396,7 +398,7 @@ describe('approving', () => {
   })
   test('another map on screen does not make the plan go away', async ($, on) => {
     const w = await start($, on, { answers: [YES] })
-    await $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'how', boxes: [{ id: 'x', label: 'X' }], arrows: [] } as never)
+    await $.tool.call({ tool: 'mcp__youarehere__draw_map', title: 'how', boxes: [{ id: 'x', label: 'X' }], arrows: [] } as never)
     expect((await edit($, 'src/auth.ts')).deny).toBe(undefined)
     expect(w.asked.length).toBe(1)
     expect(kept(w).isOn).toBe(true)
@@ -459,14 +461,14 @@ describe('commands', () => {
     world(on)
     on('ui.open', () => ({ value: { isPlaced: true } }) as never)
     const boxes = [{ id: 'auth', label: 'Auth', files: ['src/auth.ts'] }, { id: 'other', label: 'Other', files: ['src/other.ts'] }]
-    const drawn = await $.tool.call({ tool: 'mcp__wayfence__draw_map', title: 'login', boxes, arrows: [] })
+    const drawn = await $.tool.call({ tool: 'mcp__youarehere__draw_map', title: 'login', boxes, arrows: [] })
     expect(drawn.deny).toBe(undefined)
     await bash($, 'echo x > src/auth.ts')
-    const props = { title: 'Wayfence', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
-    const ui = await $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+    const props = { title: 'You Are Here', isFocused: false, bodyColumns: 70, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
+    const ui = await $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
     expect((await ui.findAll({ type: 'Text' })).map(one => one.text).join('\n')).toMatch(/Auth [^]* done [^]*Other (?![^]* done )/)
     // Only the title and the drawing may be cut; the words below it wrap.
-    const isCut = (await ui.findAll({ type: 'Text', text: /Wayfence could not find/ })).some(one => JSON.stringify(one).includes('truncate'))
+    const isCut = (await ui.findAll({ type: 'Text', text: /You Are Here could not find/ })).some(one => JSON.stringify(one).includes('truncate'))
     expect(isCut).toBe(false)
     await ui.unmount()
   })
@@ -512,7 +514,7 @@ describe('a command under the block', () => {
     const w = world(on)
     expect((await bash($, 'try src/auth.ts')).deny).toBe(undefined)
     expect(w.shells[0]?.[PREFIX]).toMatch(/\/bin\/fenced-shell$/)
-    expect(w.shells[0]?.WAYFENCE_PROFILE).toMatch(/src\/other\.ts/)
+    expect(w.shells[0]?.YOUAREHERE_PROFILE).toMatch(/src\/other\.ts/)
     expect(w.env).toEqual({})
     expect(w.asked).toEqual([])
   })
@@ -551,6 +553,13 @@ describe('a command under the block', () => {
     expect(ran.deny).toBe(undefined)
     expect((ran.context ?? []).join()).toMatch(/may have stopped a write to src\/other\.ts/)
     expect(w.asked).toEqual([])
+  })
+  test('a write that was stopped in a command that ends well is asked about too', async ($, on) => {
+    const w = world(on, { answers: ['Keep it out'] })
+    const ran = await bash($, 'echo x >> src/other.ts; echo done')
+    expect(w.asked.length).toBe(1)
+    expect(w.asked[0]).toMatch(/src\/other\.ts/)
+    expect(ran.deny).toMatch(/outside the approved plan/)
   })
   test('with the fence off there is no block', async ($, on) => {
     const w = world(on, { store: { [KEY]: { ...record(), isOn: false } } })

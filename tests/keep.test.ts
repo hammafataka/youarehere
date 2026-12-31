@@ -27,7 +27,7 @@ const world = (on: On, rows: Row[] = [], store = new Map<string, unknown>()) => 
     return next(e)
   })
   on('session.messages', (_, e) => ({ value: rows.filter(row => row.name === (e as { name?: string }).name).map((row, i) => ({ role: 'user', text: '', toolUses: [], uuid: `u${i}`, ...row })) }) as never)
-  on('tool.register', (_, e) => ({ value: { name: `mcp__wayfence__${(e as { name: string }).name}` } }) as never)
+  on('tool.register', (_, e) => ({ value: { name: `mcp__youarehere__${(e as { name: string }).name}` } }) as never)
   on('command.register', () => ({ value: undefined }) as never)
   on('ui.status', () => ({ value: undefined }))
   on('turn.complete', () => ({ text: 'done' }) as never)
@@ -53,17 +53,17 @@ const world = (on: On, rows: Row[] = [], store = new Map<string, unknown>()) => 
 const LOGIN = { id: 'login', label: 'Login', ref: { path: 'a.ts', symbol: 'login' } }
 const OTHER = { id: 'other', label: 'Other', ref: { path: 'b.ts', symbol: 'other' } }
 const draw = ($: Engine, title = 'Sign in', more: Record<string, unknown> = {}) =>
-  $.tool.call({ tool: 'mcp__wayfence__draw_map', title, boxes: [LOGIN, OTHER], arrows: [{ from: 'login', to: 'other' }], ...more })
+  $.tool.call({ tool: 'mcp__youarehere__draw_map', title, boxes: [LOGIN, OTHER], arrows: [{ from: 'login', to: 'other' }], ...more })
 const propose = ($: Engine) =>
   $.tool.call({
-    tool: 'mcp__wayfence__propose_plan', name: 'short login', task: 'short login', boxes: [LOGIN], arrows: [],
+    tool: 'mcp__youarehere__propose_plan', name: 'short login', task: 'short login', boxes: [LOGIN], arrows: [],
     changes: [{ box: 'login', kind: 'change', files: ['a.ts'], why: 'shorter' }],
   })
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true } as never)
 const mount = ($: Engine) => {
-  const props = { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
+  const props = { title: 'You Are Here', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} }
 
-  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+  return $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
 }
 const shows = async ($: Engine) => {
   const ui = await mount($)
@@ -72,7 +72,7 @@ const shows = async ($: Engine) => {
 
   return text
 }
-const kept = (view: View, more: Partial<Kept> = {}): Row => ({ name: 'wayfence.view', data: { version: 1, isOpen: true, view, open: [], touches: [], ...more } })
+const kept = (view: View, more: Partial<Kept> = {}): Row => ({ name: 'youarehere.view', data: { version: 1, isOpen: true, view, open: [], touches: [], ...more } })
 const MAP = { version: 1 as const, id: 'sign-in', title: 'Sign in', boxes: [{ ...LOGIN, files: ['a.ts'], status: 'checked' as const }], arrows: [] }
 const PLAN = { version: 1 as const, name: 'short login', task: 't', map: MAP, changes: [{ box: 'login', kind: 'change' as const, files: ['a.ts'], why: 'shorter' }] }
 const last = (rows: Row[]) => rows.at(-1)?.data as Kept
@@ -82,7 +82,7 @@ describe('what is kept in the conversation', () => {
     const w = world(on)
     await draw($)
     expect(w.rows.length).toBe(1)
-    expect(w.rows[0]).toMatchObject({ type: 'system', name: 'wayfence.view', content: [] })
+    expect(w.rows[0]).toMatchObject({ type: 'system', name: 'youarehere.view', content: [] })
     expect(last(w.rows)).toMatchObject({ isOpen: true, view: { map: { title: 'Sign in' } } })
     await $.command.run({ command: 'map', args: '' } as never)
     expect(w.rows.length).toBe(1)
@@ -100,7 +100,7 @@ describe('what is kept in the conversation', () => {
     const ui = await mount($)
     await ui.press({ key: 'zoom' })
     await $.turn.complete({ answer: 'done', turnId: 't1' } as never)
-    const noted = last(w.rows.filter(row => row.name === 'wayfence.view'))
+    const noted = last(w.rows.filter(row => row.name === 'youarehere.view'))
     expect([noted.view?.map?.title, noted.view?.trail]).toEqual(['Sign in', undefined])
     await ui.unmount()
   })
@@ -149,7 +149,7 @@ describe('the next process of the same session', () => {
     expect(w.store.get(`fence:${ROOT}`)).toMatchObject({ isOn: true, plan: { name: 'short login', state: 'approved' } })
     expect(last(w.rows).view?.plan?.state).toBe('approved')
   })
-  test('an approved plan follows what Wayfence keeps itself, never the note', async ($, on) => {
+  test('an approved plan follows what You Are Here keeps itself, never the note', async ($, on) => {
     const plan = { ...PLAN, state: 'approved' as const, approvedAt: '2026-01-01' }
     const wider = { ...plan, changes: [{ ...plan.changes[0]!, files: ['a.ts', 'b.ts'] }] }
     const store = new Map<string, unknown>([[`fence:${ROOT}`, { plan, isOn: true, extras: [] }]])
@@ -166,7 +166,7 @@ describe('the next process of the same session', () => {
   })
   for (const data of [undefined, 'x', { version: 9 }, { version: 1, isOpen: false }, { version: 1, isOpen: true, view: { map: { boxes: 'x' } } }]) {
     test(`a note it cannot use is passed over: ${JSON.stringify(data)}`.replaceAll('"', ''), async ($, on) => {
-      const w = world(on, [kept({ map: MAP }), { name: 'wayfence.view', data }])
+      const w = world(on, [kept({ map: MAP }), { name: 'youarehere.view', data }])
       await start($)
       expect(w.opened.length).toBe(0)
       expect(await draw($)).toBeTruthy()

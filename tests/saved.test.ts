@@ -151,14 +151,14 @@ const world = (on: On, store = new Map<string, unknown>(), files: Record<string,
 }
 /** Two maps that share no box are two maps; `/map <question>` cannot be typed in the test kit. */
 const drawOther = ($: Engine, title: string) =>
-  $.tool.call({ tool: 'mcp__wayfence__draw_map', title, boxes: [{ id: 'x', label: 'X', files: ['a.ts'] }], arrows: [] })
+  $.tool.call({ tool: 'mcp__youarehere__draw_map', title, boxes: [{ id: 'x', label: 'X', files: ['a.ts'] }], arrows: [] })
 const draw = ($: Engine, title: string) =>
-  $.tool.call({ tool: 'mcp__wayfence__draw_map', title, boxes: [{ id: 'login', label: 'Login', ref: { path: 'a.ts', symbol: 'login' } }, { id: 'other', label: 'Other', ref: { path: 'a.ts', symbol: 'other' } }], arrows: [] })
+  $.tool.call({ tool: 'mcp__youarehere__draw_map', title, boxes: [{ id: 'login', label: 'Login', ref: { path: 'a.ts', symbol: 'login' } }, { id: 'other', label: 'Other', ref: { path: 'a.ts', symbol: 'other' } }], arrows: [] })
 const map = async ($: Engine, args: string) => ((await $.command.run({ command: 'map', args } as never)) as { text?: string }).text ?? ''
 const pane = async ($: Engine) => {
-  const props = { title: 'Wayfence', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
+  const props = { title: 'You Are Here', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} }
 
-  return $.ui.mount({ plugin: 'wayfence', component: 'Pane', requestId: 'wayfence', surface: 'terminal', props } as never)
+  return $.ui.mount({ plugin: 'youarehere', component: 'Pane', requestId: 'youarehere', surface: 'terminal', props } as never)
 }
 
 describe('in a session', () => {
@@ -201,7 +201,7 @@ describe('in a session', () => {
     const w = world(on)
     await draw($, 'sign in')
     await $.tool.call({
-      tool: 'mcp__wayfence__propose_plan', name: 'shorter login', task: 'shorter login',
+      tool: 'mcp__youarehere__propose_plan', name: 'shorter login', task: 'shorter login',
       boxes: [{ id: 'login', label: 'Login', ref: { path: 'a.ts', symbol: 'login' } }], arrows: [],
       changes: [{ box: 'login', kind: 'change', files: ['a.ts'], why: 'Shorter.' }],
     } as never)

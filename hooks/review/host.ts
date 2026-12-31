@@ -10,7 +10,7 @@ export type Branch = { base: string; from: string; head: string; files: FileChan
 
 const FIELDS = 'number,title,url,baseRefName,headRefOid,body'
 
-/** Runs `gh` with the account the person uses there. Wayfence never picks another. */
+/** Runs `gh` with the account the person uses there. You Are Here never picks another. */
 export async function gh($: EngineInterface, root: string, args: readonly string[], stdin?: string) {
   try {
     const ran = await $.process.run(['gh', ...args], {
@@ -48,7 +48,7 @@ export async function branchOf($: EngineInterface, root: string): Promise<Branch
   const main = await git($, root, ['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])
   const names = 'error' in pull ? [main.stdout.trim(), 'origin/main', 'origin/master', 'main', 'master'] : [`origin/${pull.base}`, pull.base]
   const base = await firstCommit($, root, names.filter(name => name !== ''))
-  if (!base) return { error: 'error' in pull ? 'Wayfence found no main branch to compare with.' : `The branch "${pull.base}" is not here. Run git fetch, then try again.` }
+  if (!base) return { error: 'error' in pull ? 'You Are Here found no main branch to compare with.' : `The branch "${pull.base}" is not here. Run git fetch, then try again.` }
   const from = (await git($, root, ['merge-base', base.commit, head.commit])).stdout.trim()
   const name = base.name.replace(/^origin\//, '')
   if (from === '') return { error: `This branch and ${name} have no common history.` }
@@ -78,7 +78,7 @@ export async function fileAt($: EngineInterface, root: string, commit: string, p
 /** Writes a pull request's description through GitHub's API, which leaves all its other fields alone. */
 export async function describe($: EngineInterface, root: string, { url }: PullRequest, body: string): Promise<{ error?: string }> {
   const [, host, repo, number] = /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? []
-  if (number === undefined) return { error: `Wayfence cannot read the address ${url}` }
+  if (number === undefined) return { error: `You Are Here cannot read the address ${url}` }
   const ran = await gh($, root, ['api', '--hostname', host!, '--method', 'PATCH', `repos/${repo}/pulls/${number}`, '--input', '-', '--silent'], JSON.stringify({ body }))
 
   return ran.error === undefined ? {} : { error: ran.error }

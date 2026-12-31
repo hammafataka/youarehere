@@ -1,4 +1,4 @@
-/** The part of dagre that Wayfence uses. */
+/** The part of dagre that You Are Here uses. */
 export type Point = { x: number; y: number }
 export declare namespace graphlib {
   class Graph {

@@ -10,7 +10,7 @@ import { cells, cut, pad } from './width'
 
 /** Blue: Claude is here, or this will change. Always beside a word. */
 const BLUE = 'suggestion'
-/** Orange: Wayfence needs the person. */
+/** Orange: You Are Here needs the person. */
 const ORANGE = 'warning'
 
 export type Acts = {
@@ -276,7 +276,7 @@ export const drawPane = (ui: Elements['terminal'], scene: Scene, acts: Acts) => 
   const header = (
     <Row flexDirection="row" justifyContent="space-between" width={columns}>
       <Text bold wrap="truncate-end">
-        {plan ? `plan: ${plan.name}` : review ? `changes: ${map?.title}` : view.trail?.[0]?.map.recap ? wayTo(view) : map || view.trail ? `map: ${wayTo(view)}` : 'Wayfence'}
+        {plan ? `plan: ${plan.name}` : review ? `changes: ${map?.title}` : view.trail?.[0]?.map.recap ? wayTo(view) : map || view.trail ? `map: ${wayTo(view)}` : 'You Are Here'}
       </Text>
       <Row flexDirection="row" flexShrink={0}>
         {review && <Text dimColor>{`${review.pull ? `#${review.pull.number} · ` : ''}${review.files.length} files against ${review.base}`}</Text>}
@@ -615,7 +615,7 @@ export const footerRows = (view: View, columns: number): number =>
     }),
   ))
 
-const GUESS = 'a guess: Wayfence could not find this in the code'
+const GUESS = 'a guess: You Are Here could not find this in the code'
 
 const staleLine = ({ stale }: View, box: Box): string => {
   const how = stale?.[box.id]

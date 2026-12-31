@@ -5,7 +5,7 @@ import { recordOf, withFiles } from '../plan/approve'
 import { git, readRecord, updateRecord } from '../plan/store'
 import { folded, isAbsolute, isInPlan, isPlaceable, keyOf, planFiles, slashed, within } from './paths'
 import { takeGuarded } from './block'
-import { refusedFiles, wasRefused } from './profile'
+import { refusedFiles, wasRefused, writtenIn } from './profile'
 import { reasonFor, saidWhy } from './reason'
 import { ABSENT, changedPaths, parseRaw, parseStatus, staysBehind, type Moved, type Snapshot } from './shell'
 
@@ -40,7 +40,7 @@ type Place = { path: string; rel?: string }
 /** Asks the person. No answer, for any reason, is `undefined`. */
 export async function ask($: EngineInterface, question: string, options: string[]): Promise<string | undefined> {
   try {
-    return await $.ui.ask(question, { options, header: 'Wayfence' })
+    return await $.ui.ask(question, { options, header: 'You Are Here' })
   } catch {
     return undefined
   }
@@ -234,7 +234,7 @@ async function settle(
     `${what} changed ${outside.length === 1 ? 'a file' : `${outside.length} files`} outside the plan "${record.plan.name}": ` +
       `${list(outside)}. ${reason}` +
       (canGoBack.length > 0 ? '"Put it back" returns to the commit from before the command and deletes files that are new. A new commit stays in the history. ' : '') +
-      (stuck > 0 ? `${stuck} had uncommitted work before, so Wayfence cannot put ${stuck === 1 ? 'it' : 'them'} back. ` : '') +
+      (stuck > 0 ? `${stuck} had uncommitted work before, so You Are Here cannot put ${stuck === 1 ? 'it' : 'them'} back. ` : '') +
       'What should happen?',
     [ADD_ALL, KEEP, ...(canGoBack.length > 0 ? [PUT_BACK] : [])],
   )
@@ -242,14 +242,14 @@ async function settle(
     await notes.changed(await addFiles($, root, outside))
     await notes.wrote(outside)
 
-    return { isSettled: true, note: `Wayfence: the person added ${list(outside)} to the plan.` }
+    return { isSettled: true, note: `You Are Here: the person added ${list(outside)} to the plan.` }
   }
   if (answer === KEEP) {
     await notes.settled(outside)
 
     return {
       isSettled: true,
-      note: `Wayfence: the person kept this change of ${list(outside)}, but the plan stays as it is. Do not change ${outside.length === 1 ? 'it' : 'them'} again.`,
+      note: `You Are Here: the person kept this change of ${list(outside)}, but the plan stays as it is. Do not change ${outside.length === 1 ? 'it' : 'them'} again.`,
     }
   }
   if (answer === PUT_BACK) {
@@ -302,7 +302,7 @@ export const preview = (e: Record<string, unknown>): string => {
 const STANDS = ' This holds also when the fence is off: do not make this change later unless the person asks for it.'
 
 const refusal = (record: FenceRecord, path: string, answer: string | undefined): string =>
-  `Wayfence stopped this: ${path} is outside the approved plan "${record.plan.name}"` +
+  `You Are Here stopped this: ${path} is outside the approved plan "${record.plan.name}"` +
   (answer === KEEP_OUT
     ? ', and the person chose to keep it out.'
     : answer === undefined
@@ -343,7 +343,7 @@ export async function guardFile(
   if (!record?.isOn) return next(e)
   const given = targetOf(e)
   const place = await placeOf($, root, given)
-  if (!place) return { deny: `Wayfence cannot tell where "${given}" leads, so this edit was refused. Use the file's full, plain path.` }
+  if (!place) return { deny: `You Are Here cannot tell where "${given}" leads, so this edit was refused. Use the file's full, plain path.` }
   const { path, rel } = place
   const blind = await isCaseBlind($, root)
   if (rel !== undefined && isInPlan(record.plan, rel, blind)) return next(e)
@@ -360,11 +360,11 @@ export async function guardFile(
   if (rel === undefined) {
     await updateRecord($, root, old => ({ ...(old ?? record), extras: [...(old ?? record).extras, path] }))
 
-    return withNote(await next(e), `Wayfence: the person allowed ${path} until the fence is lifted. It is not part of the plan.`)
+    return withNote(await next(e), `You Are Here: the person allowed ${path} until the fence is lifted. It is not part of the plan.`)
   }
   await notes.changed(await addFiles($, root, [rel]))
 
-  return withNote(await next(e), `Wayfence: the person added ${rel} to the plan. It now belongs to this work, as the other files of the plan do.`)
+  return withNote(await next(e), `You Are Here: the person added ${rel} to the plan. It now belongs to this work, as the other files of the plan do.`)
 }
 
 /** A command that the block stopped at a file: the person says whether the plan should hold it. */
@@ -379,20 +379,23 @@ async function settleRefused(
       ? {
           isSettled: true,
           note:
-            'Wayfence: this runs on under the fence as it is now. "Not permitted" in its output means a file outside the approved plan. ' +
+            'You Are Here: this runs on under the fence as it is now. "Not permitted" in its output means a file outside the approved plan. ' +
             'When the plan changes, stop it and start it again.',
         }
       : { isSettled: true }
   const record = await readRecord($, root)
   if (!record?.isOn) return { isSettled: true }
   const { command } = e as unknown as { command?: unknown }
-  const files = refusedFiles(output, typeof command === 'string' ? command : '', root, guarded)
-  // Without an error the words may be a test's or a log's. Claude can tell; the person is not asked about a guess.
-  if (files.length === 0 || !ran.isError)
+  const typed = typeof command === 'string' ? command : ''
+  const named = refusedFiles(output, typed, root, guarded)
+  // Without an error the words may be a test's or a log's, unless the command writes to that very file and went on.
+  // Claude can tell; the person is not asked about a guess.
+  const files = ran.isError ? named : writtenIn(typed, named)
+  if (files.length === 0)
     return {
       isSettled: true,
       note:
-        (files.length === 0 ? 'Wayfence: "not permitted" can be the fence.' : `Wayfence: the fence may have stopped a write to ${list(files)}.`) +
+        (named.length === 0 ? 'You Are Here: "not permitted" can be the fence.' : `You Are Here: the fence may have stopped a write to ${list(named)}.`) +
         ' While it is on, a command cannot change files outside the approved plan. If the task needs one, change it with Edit, so the person is asked.',
     }
   const [it, them] = files.length === 1 ? ['a file', 'it'] : [`${files.length} files`, 'them']
@@ -400,7 +403,7 @@ async function settleRefused(
   const yes = files.length === 1 ? ADD : ADD_ALL
   const answer = await ask(
     $,
-    `Claude's ${e.tool} call tried to change ${it} outside the plan "${record.plan.name}": ${list(files)}. Wayfence stopped it, so ${files.length === 1 ? 'the file is' : 'the files are'} as before.\n\n${saidWhy(why)}\n\nWhat should happen?`,
+    `Claude's ${e.tool} call tried to change ${it} outside the plan "${record.plan.name}": ${list(files)}. You Are Here stopped it, so ${files.length === 1 ? 'the file is' : 'the files are'} as before.\n\n${saidWhy(why)}\n\nWhat should happen?`,
     [yes, KEEP_OUT],
   )
   if (answer !== yes) return { isSettled: false, note: refusal(record, list(files), answer) }
@@ -408,7 +411,7 @@ async function settleRefused(
 
   return {
     isSettled: true,
-    note: `Wayfence: the person added ${list(files)} to the plan. Run the command again if you still need it. Parts of it may already have happened.`,
+    note: `You Are Here: the person added ${list(files)} to the plan. Run the command again if you still need it. Parts of it may already have happened.`,
   }
 }
 
@@ -426,7 +429,7 @@ export async function guardShell(
     const { last } = loose
     loose.last = before
     const late = await settle($, root, last, before, notes, 'A command left running, or you,')
-    if (!late.isSettled) return { deny: `Wayfence: before this call, a background command wrote. ${late.note}` }
+    if (!late.isSettled) return { deny: `You Are Here: before this call, a background command wrote. ${late.note}` }
   }
   running.set(e.tool_use_id, { root, before })
   const ran = await next(e)
@@ -447,7 +450,7 @@ export async function guardShell(
 
   const output = (ran.text ?? '').slice(0, 4000)
 
-  return { deny: `${said.join(' ').replace(/^(?!Wayfence)/, 'Wayfence: ')}${output === '' ? '' : `\n\nThe call's output:\n${output}`}` }
+  return { deny: `${said.join(' ').replace(/^(?!You Are Here)/, 'You Are Here: ')}${output === '' ? '' : `\n\nThe call's output:\n${output}`}` }
 }
 
 /** At the end of a turn: commands that never reported back, or run on. */

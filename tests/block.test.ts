@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { blockProfile, ignoredNames, refusedFiles } from '../hooks/fence/profile'
+import { blockProfile, ignoredNames, refusedFiles, writtenIn } from '../hooks/fence/profile'
 
 const FILES = [
   '.gitignore', 'package.json', 'docs/a.md', 'docs/deep/b.md', 'src/app/other.ts', 'src/app/plan.ts', 'src/lib/x.ts', 'src/main.ts',
@@ -97,6 +97,14 @@ describe('what a command was refused', () => {
     expect(found('open /etc/hosts: Operation not permitted', 'cat src/main.ts > /etc/hosts')).toEqual([])
     expect(found('kill: 123: Operation not permitted', 'cat src/main.ts; kill 123')).toEqual([])
     expect(found('touch: src/app/plan.ts: Operation not permitted', 'cp src/main.ts src/app/plan.ts')).toEqual([])
+  })
+  test('a command writes to a file behind > or through a program that changes it', () => {
+    for (const command of [
+      'echo x >> README.md; echo "exit $?"; tail -3 README.md', 'echo x>README.md', "echo x > './docs/README.md'", 'cd docs && echo x >| README.md',
+      'cat a | tee -a README.md | head', "sed -i '' 's|a|b|' README.md; git diff", 'rm -f README.md || true', "perl -pi -e 's/a/b/' README.md",
+    ]) expect([command, writtenIn(command, ['docs/README.md'])]).toEqual([command, ['docs/README.md']])
+    for (const command of ['cat README.md', 'grep "not permitted" README.md > /tmp/log', "sed -n 1,3p README.md", 'echo x > OTHER-README.md', 'echo x > README.md.bak', 'npm test'])
+      expect([command, writtenIn(command, ['docs/README.md'])]).toEqual([command, []])
   })
   test('code and other errors that speak of it are not an error', () => {
     expect(found("src/main.ts:12:  if (error.code === 'EPERM') retry('docs/a.md')")).toEqual([])

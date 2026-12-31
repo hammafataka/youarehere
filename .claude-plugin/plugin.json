@@ -1,10 +1,12 @@
 {
-  "name": "wayfence",
+  "name": "youarehere",
   "version": "0.1.0",
-  "description": "Claude draws its plan as a map in the terminal. You approve it, and edits outside the plan are stopped.",
+  "description": "See how your project works and what changed, as maps in the terminal. Approve a plan, and Claude has to ask before it leaves it.",
   "author": { "name": "Mohammed Fataka" },
   "license": "MIT",
-  "keywords": ["map", "plan", "diagram", "guard", "scope"],
+  "homepage": "https://github.com/hammafataka/youarehere",
+  "repository": "https://github.com/hammafataka/youarehere",
+  "keywords": ["codebase", "map", "recap", "onboarding", "plan", "guard"],
   "types": "./types/index.d.ts",
   "userConfig": {
     "block": {
